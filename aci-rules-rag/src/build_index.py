@@ -5,12 +5,6 @@ import numpy as np
 
 from .common import ProtocolError, config, digest, read_jsonl, require_revision, write_json
 
-FIXED = {
-    "G01": "Preserve negations and do not reverse the presence or absence of a symptom.",
-    "G02": "Do not equate an absence of mention with a normal result or absence of a condition.",
-    "G03": "Do not add a medication name, dose, unit, route, or administration frequency.",
-    "G04": "Preserve the level of certainty and do not present a suspicion as a diagnosis.",
-}
 TAGS = {"negation", "uncertainty", "medications", "doses_units", "chronology",
         "information_subject", "diagnosis_causality", "plan_actions"}
 
@@ -27,8 +21,6 @@ def validate_rules(rules, generator_tokenizer=None, encoder_tokenizer=None):
         if not isinstance(rule["tags"], list) or not set(rule["tags"]) <= TAGS:
             raise ProtocolError("Invalid rule tags")
         rid = rule["rule_id"]
-        if rid in FIXED and rule["text"] != FIXED[rid]:
-            raise ProtocolError(f"Fixed rule changed: {rid}")
         lengths[rid] = {}
         for name, tokenizer, limit in (("generator_tokens", generator_tokenizer, 96),
                                        ("encoder_tokens", encoder_tokenizer, 128)):

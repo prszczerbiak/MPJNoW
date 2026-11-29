@@ -4,13 +4,12 @@ import importlib.metadata
 import math
 import platform
 import random
-import re
 import time
 from pathlib import Path
 
-from .build_index import FIXED, validate_rules
+from .build_index import validate_rules
 from .model_loading import GENERATOR_MODEL, loading_kwargs, validate_loading
-from .common import (ProtocolError, config, digest, fingerprint, immutable_json, read_json,
+from .common import (ProtocolError, config, digest, fingerprint, read_json,
                      read_jsonl, require_revision, write_json, write_jsonl)
 
 MODEL = GENERATOR_MODEL
@@ -36,43 +35,17 @@ def render_prompt(tokenizer, transcript, rules):
     return tokenizer.apply_chat_template(messages(transcript, rules), tokenize=False, add_generation_prompt=True)
 
 
-def utterances(text):
-    starts = list(re.finditer(r"(?m)^\s*(?:\[[^\]\n]+\]|(?:Doctor|Patient|Clinician|Speaker\s*\d+)\s*:)", text,
-                              flags=re.IGNORECASE))
-    if not starts:
-        raise ProtocolError("Unrecognized speaker format: human review required; no automatic reassignment")
-    if text[:starts[0].start()].strip():
-        raise ProtocolError("Unattributed transcript preamble requires human review")
-    return [text[m.start():starts[i+1].start() if i+1 < len(starts) else len(text)].strip()
-            for i, m in enumerate(starts)]
-
-
-def extractive(text):
-    turns = utterances(text)
-    indices = sorted(set(range(min(2, len(turns)))) | set(range(max(0, len(turns)-10), len(turns))))
-    selected = [turns[i] for i in indices]
-    while len("\n".join(selected).split()) > 500 and len(selected) > 1:
-        selected.pop()
-        indices.pop()
-    truncated = len(selected[0].split()) > 500
-    if truncated:
-        # Cięcie po pozycji znaku zachowuje pisownię, odstępy i oznaczenie rozmówcy.
-        tokens = list(re.finditer(r"\S+", selected[0]))
-        selected[0] = selected[0][:tokens[499].end()]
-    return "\n".join(selected), {"utterance_indices": indices, "single_utterance_truncated": truncated}
-
-
 def validate_config(gen, exp):
     if gen["model_name"] != MODEL or gen["tokenizer_name"] != MODEL:
         raise ProtocolError("Only Qwen2.5-3B-Instruct and its unmodified tokenizer are allowed")
     require_revision(gen["model_revision"])
     require_revision(exp["repository_commit"])
-    if exp["seeds"] != SEEDS or not exp["run_id"] or not exp["code_version"] or not exp["rules_sha256"]:
-        raise ProtocolError("Freeze run ID, code version, rule hash, and specified seeds first")
-    constants = {"execution_seed": 31415, "annotation_seed": 27182, "resampling_seed": 20261021,
-                 "max_exclusion_fraction": .05, "max_technical_missing_fraction": .05,
+    if exp["seeds"] != SEEDS or not exp["run_id"]:
+        raise ProtocolError("Set run ID and the specified seeds first")
+    constants = {"execution_seed": 31415, "resampling_seed": 20261021,
+                 "max_exclusion_fraction": .25, "max_technical_missing_fraction": .05,
                  "permutation_resamples": 99999, "bootstrap_resamples": 10000,
-                 "noninferiority_margin": .05, "alpha": .05}
+                 "alpha": .05, "protocol_version": 7, "noninferiority_margin": .05}
     if any(exp.get(k) != v for k, v in constants.items()) or exp["test_split"] != "test1":
         raise ProtocolError("Primary experiment settings differ from the specified test1 protocol")
     required = {"do_sample": True, "temperature": 0.2, "top_p": 0.9, "top_k": 0,
@@ -85,45 +58,55 @@ def validate_config(gen, exp):
     validate_loading(gen)
 
 
-def plan_tasks(records, rules, retrieval, tokenizer, gen, exp):
+def ranked_candidates(eid, candidates, rows):
+    ranked = sorted(rows, key=lambda r: r["rank"])
+    if (len(ranked) != len(candidates) or {r["rule_id"] for r in ranked} != set(candidates)
+            or [r["rank"] for r in ranked] != list(range(1, len(candidates) + 1))
+            or any(r["selected"] != (r["rank"] <= 4) for r in ranked)):
+        raise ProtocolError(f"Incomplete or inconsistent retrieval: {eid}")
+    if (not all(math.isfinite(r["similarity_score"]) for r in ranked)
+            or ranked != sorted(ranked, key=lambda r: (-r["similarity_score"], r["rule_id"]))):
+        raise ProtocolError(f"Retrieval order does not match score/ID ordering: {eid}")
+    return ranked[:4]
+
+
+def plan_tasks(records, rules, retrieval, tokenizer, gen, exp, knowledge=None, knowledge_retrieval=None):
     validate_rules(rules)
     rules_by_id = {r["rule_id"]: r for r in rules}
     by_encounter = {}
     for row in retrieval:
         by_encounter.setdefault(row["encounter_id"], []).append(row)
+    if not knowledge or len(knowledge) < 4 or knowledge_retrieval is None:
+        raise ProtocolError("Variant C requires a separate textbook corpus and retrieval")
+    knowledge_by_id = {r["rule_id"]: r for r in knowledge}
+    if len(knowledge_by_id) != len(knowledge) or set(knowledge_by_id) & set(rules_by_id):
+        raise ProtocolError("Knowledge IDs must be unique and distinct from rule IDs")
+    knowledge_by_encounter = {}
+    for row in knowledge_retrieval:
+        knowledge_by_encounter.setdefault(row["encounter_id"], []).append(row)
     tasks, exclusions = [], []
     for record in records:
         eid = record["encounter_id"]
-        ranked = sorted(by_encounter.get(eid, []), key=lambda r: r["rank"])
-        if (len(ranked) != 60 or {r["rule_id"] for r in ranked} != set(rules_by_id)
-                or [r["rank"] for r in ranked] != list(range(1, 61))
-                or any(r["selected"] != (r["rank"] <= 4) for r in ranked)):
-            raise ProtocolError(f"Incomplete or inconsistent retrieval: {eid}")
-        if (not all(math.isfinite(r["similarity_score"]) for r in ranked)
-                or ranked != sorted(ranked, key=lambda r: (-r["similarity_score"], r["rule_id"]))):
-            raise ProtocolError(f"Retrieval order does not match score/ID ordering: {eid}")
-        selected = ranked[:4]
-        variants = {"A": [], "B": [rules_by_id[k] for k in FIXED],
-                    "C": [rules_by_id[r["rule_id"]] for r in selected]}
+        selected = ranked_candidates(eid, rules_by_id, by_encounter.get(eid, []))
+        selected_knowledge = ranked_candidates(eid, knowledge_by_id, knowledge_by_encounter.get(eid, []))
+        variants = {"A": [], "B": [rules_by_id[r["rule_id"]] for r in selected],
+                    "C": [knowledge_by_id[r["rule_id"]] for r in selected_knowledge]}
         prompts = {v: render_prompt(tokenizer, record["transcript"], rs) for v, rs in variants.items()}
         counts = {v: len(tokenizer.encode(p, add_special_tokens=False)) for v, p in prompts.items()}
         if max(counts.values()) > gen["max_prompt_tokens"]:
             exclusions.append({"encounter_id": eid, "reason": "prompt_budget_exceeded",
-                               "variants": ["E", "A", "B", "C"], "input_tokens": counts})
+                               "variants": ["A", "B", "C"], "input_tokens": counts})
             continue
         base = {k: record[k] for k in ("encounter_id", "split", "source_type")}
         for variant in ("A", "B", "C"):
             for seed in exp["seeds"]:
                 tasks.append({**base, "variant": variant, "seed": seed, "prompt": prompts[variant],
                               "prompt_hash": digest(prompts[variant]), "input_tokens": counts[variant],
-                              "retrieved_rules": [r["rule_id"] for r in variants[variant]],
-                              "retrieval_scores": [r["similarity_score"] for r in selected] if variant == "C" else []})
-        response, metadata = extractive(record["transcript"])
-        tasks.append({**base, "variant": "E", "seed": None, "prompt": "", "prompt_hash": digest(""),
-                      "input_tokens": 0, "retrieved_rules": [], "retrieval_scores": [],
-                      "extractive_response": response,
-                      "extractive_output_tokens": len(tokenizer.encode(response, add_special_tokens=False)),
-                      "extraction": metadata})
+                              "context_kind": {"A": "none", "B": "rules", "C": "knowledge"}[variant],
+                              "retrieved_rules": [r["rule_id"] for r in variants[variant]] if variant == "B" else [],
+                              "retrieved_knowledge": [r["rule_id"] for r in variants[variant]] if variant == "C" else [],
+                              "retrieval_scores": [r["similarity_score"] for r in
+                                                   ({"A": [], "B": selected, "C": selected_knowledge}[variant])]})
     random.Random(exp["execution_seed"]).shuffle(tasks)
     for position, task in enumerate(tasks):
         task["execution_position"] = position
@@ -132,6 +115,8 @@ def plan_tasks(records, rules, retrieval, tokenizer, gen, exp):
     return {"tasks": tasks, "exclusions": exclusions, "exclusion_fraction": fraction,
             "blocked": fraction > exp["max_exclusion_fraction"],
             "input_fingerprint": fingerprint(records), "retrieval_fingerprint": fingerprint(retrieval),
+            "knowledge_fingerprint": fingerprint(knowledge),
+            "knowledge_retrieval_fingerprint": fingerprint(knowledge_retrieval),
             "generator_config": gen, "experiment_config": exp}
 
 
@@ -143,7 +128,6 @@ def environment(gen):
             "gpus": [{"index": i, "name": torch.cuda.get_device_name(i),
                       "total_memory": torch.cuda.get_device_properties(i).total_memory}
                      for i in range(torch.cuda.device_count())], "generator": gen,
-            "code_sha256": fingerprint({p.name: digest(p.read_bytes()) for p in sorted(Path(__file__).parent.glob("*.py"))}),
             "loading_method": "AutoModelForCausalLM.from_pretrained; device_map=" + str(gen["device_map"])}
 
 
@@ -171,50 +155,74 @@ class LocalGenerator:
         return self.tokenizer.decode(generated, skip_special_tokens=True), len(generated)
 
 
+def experiment_settings(exp):
+    """Metadane organizacyjne nie zmieniają parametrów eksperymentu."""
+    descriptive = {"output_directory"}
+    return {k: v for k, v in exp.items() if k not in descriptive}
+
+
+def generator_settings(gen):
+    return {k: v for k, v in gen.items() if k != "quantization_justification"}
+
+
+def check_plan(previous, current):
+    if (previous["tasks"] != current["tasks"]
+            or generator_settings(previous["generator_config"]) != generator_settings(current["generator_config"])
+            or experiment_settings(previous["experiment_config"]) != experiment_settings(current["experiment_config"])
+            or any(previous.get(k) != current.get(k) for k in
+                   ("knowledge_fingerprint", "knowledge_retrieval_fingerprint", "knowledge_source", "retrieval_manifest"))):
+        raise ProtocolError("Experiment parameters or inputs changed; use a new output directory")
+
+
 def execute(plan, generate, env, output):
     """Zapisuje próbę przed wywołaniem modelu i pomija ukończone zadania. Wymaga jednego procesu zapisującego."""
+    if plan["experiment_config"].get("protocol_version") != 7:
+        raise ProtocolError("Generation requires a protocol v7 plan")
     if plan["blocked"]:
-        raise ProtocolError("More than 5% budget exclusions; protocol amendment required")
+        raise ProtocolError("More than 25% budget exclusions; protocol amendment required")
+    if any(t["variant"] not in ("A", "B", "C") for t in plan["tasks"]):
+        raise ProtocolError("Only A/B/C variants are supported")
     output = Path(output)
-    immutable_json(output / "frozen_plan.json", plan)
-    immutable_json(output / "environment.json", env)
+    saved_plan = output / "frozen_plan.json"
+    if saved_plan.exists():
+        check_plan(read_json(saved_plan), plan)
+    write_json(saved_plan, plan)
+    write_json(output / "environment.json", env)
     env_id = fingerprint(env)
     exp, gen = plan["experiment_config"], plan["generator_config"]
     for task in plan["tasks"]:
         target = output / "tasks" / (task["task_id"] + ".json")
         if target.exists():
             continue
-        base = {k: v for k, v in task.items() if k not in ("extractive_response", "extractive_output_tokens")}
-        base.update(run_id=exp["run_id"], model=MODEL if task["variant"] != "E" else "extractive",
-                    model_revision=gen["model_revision"] if task["variant"] != "E" else None,
-                    code_version=exp["code_version"], environment_id=env_id,
+        base = dict(task)
+        base.update(run_id=exp["run_id"], model=MODEL,
+                    protocol_version=7,
+                    model_revision=gen["model_revision"],
+                    environment_id=env_id,
                     response="", output_tokens=0, generation_time_s=0.0, status="technical_failure")
-        if task["variant"] == "E":
-            base.update(response=task["extractive_response"], output_tokens=task["extractive_output_tokens"], status="ok")
-        else:
-            attempt_path = output / "attempts" / (task["task_id"] + ".json")
-            attempts = read_json(attempt_path) if attempt_path.exists() else []
-            while len(attempts) < 3:
-                attempts.append({"attempt": len(attempts)+1, "state": "started", "seed": task["seed"]})
+        attempt_path = output / "attempts" / (task["task_id"] + ".json")
+        attempts = read_json(attempt_path) if attempt_path.exists() else []
+        while len(attempts) < 3:
+            attempts.append({"attempt": len(attempts)+1, "state": "started", "seed": task["seed"]})
+            write_json(attempt_path, attempts)
+            started = time.perf_counter()
+            try:
+                response, count = generate(task["prompt"], task["seed"])
+                base.update(response=response, output_tokens=int(count), status="ok",
+                            generation_time_s=time.perf_counter()-started)
+                attempts[-1]["state"] = "completed"
                 write_json(attempt_path, attempts)
-                started = time.perf_counter()
-                try:
-                    response, count = generate(task["prompt"], task["seed"])
-                    base.update(response=response, output_tokens=int(count), status="ok",
-                                generation_time_s=time.perf_counter()-started)
-                    attempts[-1]["state"] = "completed"
-                    write_json(attempt_path, attempts)
-                    break
-                except (OSError, RuntimeError) as error:
-                    attempts[-1].update(state="infrastructure_failure", error=repr(error))
-                    write_json(attempt_path, attempts)
-                    write_json(output / "logs" / "infrastructure" / f'{task["task_id"]}-{len(attempts)}.json', attempts[-1])
-            base["attempt_count"] = len(attempts)
+                break
+            except (OSError, RuntimeError) as error:
+                attempts[-1].update(state="infrastructure_failure", error=repr(error))
+                write_json(attempt_path, attempts)
+                write_json(output / "logs" / "infrastructure" / f'{task["task_id"]}-{len(attempts)}.json', attempts[-1])
+        base["attempt_count"] = len(attempts)
         write_json(target, base)
         # Uwagi do treści nie powodują ponowienia generowania ani wykluczenia odpowiedzi.
         if base["status"] == "ok" and (not base["response"].strip() or not 250 <= len(base["response"].split()) <= 500):
             write_json(output / "logs" / "content" / f'{task["task_id"]}.json',
-                       {"task_id": task["task_id"], "flag": "empty_or_outside_target_word_range", "human_review_required": True})
+                       {"task_id": task["task_id"], "flag": "empty_or_outside_target_word_range"})
     rows = [read_json(output / "tasks" / (t["task_id"] + ".json")) for t in plan["tasks"]]
     write_jsonl(output / "generations.jsonl", rows)
     return rows
@@ -225,7 +233,10 @@ def main():
     parser.add_argument("action", choices=["plan", "benchmark", "run"])
     parser.add_argument("--data", default="data/processed/consultations.jsonl")
     parser.add_argument("--rules", default="rules/rules.jsonl")
-    parser.add_argument("--retrieval", default="outputs/retrieval.jsonl")
+    parser.add_argument("--retrieval", default="outputs/report-v7/retrieval.jsonl")
+    parser.add_argument("--knowledge-index", default="data/processed/knowledge_index.json")
+    parser.add_argument("--knowledge-source", default="configs/knowledge.yaml")
+    parser.add_argument("--knowledge-retrieval", default="outputs/report-v7/knowledge_retrieval.jsonl")
     parser.add_argument("--experiment-config", default="configs/experiment.yaml")
     parser.add_argument("--generator-config", default="configs/generator.yaml")
     parser.add_argument("--output", help="Defaults to experiment.output_directory")
@@ -234,8 +245,6 @@ def main():
     args = parser.parse_args()
     exp, gen = config(args.experiment_config), config(args.generator_config)
     validate_config(gen, exp)
-    if digest(Path(args.rules).read_bytes()) != exp["rules_sha256"]:
-        raise ProtocolError("Rules changed since protocol freeze")
     output = Path(args.output or exp["output_directory"])
     if args.action == "plan":
         from transformers import AutoTokenizer
@@ -249,29 +258,41 @@ def main():
         retrieval_manifest = read_json(args.retrieval + ".manifest.json")
         if (retrieval_manifest["records_fingerprint"] != fingerprint(records)
                 or retrieval_manifest["retrieval_fingerprint"] != fingerprint(retrieved)
-                or retrieval_manifest["rules_sha256"] != exp["rules_sha256"]):
+                or retrieval_manifest["rules_sha256"] != digest(Path(args.rules).read_bytes())):
             raise ProtocolError("Retrieval provenance does not match records or rules")
         if (retrieval_manifest.get("generator_tokenizer") != gen["tokenizer_name"]
                 or retrieval_manifest.get("generator_revision") != gen["model_revision"]):
             raise ProtocolError("Rebuild the index and retrieval for the current generator tokenizer revision")
-        plan = plan_tasks(records, read_jsonl(args.rules), retrieved, tokenizer, gen, exp)
+        knowledge_index = read_json(args.knowledge_index)
+        knowledge_retrieved = read_jsonl(args.knowledge_retrieval)
+        km = read_json(args.knowledge_retrieval + ".manifest.json")
+        if (knowledge_index.get("kind") != "knowledge"
+                or knowledge_index["source"] != config(args.knowledge_source)
+                or km["index_fingerprint"] != fingerprint(knowledge_index)
+                or km["records_fingerprint"] != fingerprint(records)
+                or km["retrieval_fingerprint"] != fingerprint(knowledge_retrieved)
+                or km["retrieval_config"] != retrieval_manifest["retrieval_config"]
+                or knowledge_index["generator_revision"] != gen["model_revision"]
+                or knowledge_index["generator_tokenizer"] != gen["tokenizer_name"]):
+            raise ProtocolError("Knowledge provenance/configuration differs from rules retrieval")
+        plan = plan_tasks(records, read_jsonl(args.rules), retrieved, tokenizer, gen, exp,
+                          knowledge_index["rules"], knowledge_retrieved)
+        plan["knowledge_source"] = knowledge_index["source"]
+        plan["knowledge_retrieval_manifest"] = km
         plan["data_manifest"] = manifest
         plan["retrieval_manifest"] = retrieval_manifest
         write_json(output / "plan.json", plan)
         write_json(output / "exclusions.json", {k: plan[k] for k in ("exclusions", "exclusion_fraction", "blocked")})
         if plan["blocked"]:
-            raise ProtocolError("Budget exclusions exceed 5%; amend protocol before inference")
+            raise ProtocolError("Budget exclusions exceed 25%; amend protocol before inference")
         return
     if not args.execute:
         raise ProtocolError("Inference requires explicit --execute; setup and tests never run the experiment")
     plan = read_json(output / "plan.json")
-    if plan["generator_config"] != gen or plan["experiment_config"] != exp or plan["blocked"]:
+    if (generator_settings(plan["generator_config"]) != generator_settings(gen)
+            or experiment_settings(plan["experiment_config"]) != experiment_settings(exp) or plan["blocked"]):
         raise ProtocolError("Plan/config mismatch or blocked plan")
     env = environment(gen)
-    if args.action == "run":
-        benchmark = read_json(output / "benchmark.json")
-        if benchmark["plan_hash"] != fingerprint(plan) or benchmark["environment_id"] != fingerprint(env):
-            raise ProtocolError("Benchmark must match exact plan and environment")
     generator = LocalGenerator(gen)
     if args.action == "benchmark":
         import torch

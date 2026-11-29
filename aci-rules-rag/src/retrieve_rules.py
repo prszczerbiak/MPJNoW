@@ -87,7 +87,7 @@ def main():
     parser.add_argument("--data", default="data/processed/consultations.jsonl")
     parser.add_argument("--index", default="data/processed/rule_index.json")
     parser.add_argument("--split", choices=["train", "valid", "test1", "test2", "test3"], default="test1")
-    parser.add_argument("--output", default="outputs/retrieval.jsonl")
+    parser.add_argument("--output", default="outputs/report-v7/retrieval.jsonl")
     parser.add_argument("--windows-output", default="data/processed/window_index.jsonl")
     args = parser.parse_args()
     rows = [r for r in read_jsonl(args.data) if r["split"] == args.split]

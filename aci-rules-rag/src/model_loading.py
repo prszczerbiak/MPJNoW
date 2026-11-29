@@ -10,8 +10,6 @@ def validate_loading(cfg):
     quantization = cfg.get("quantization")
     if quantization not in (None, "4bit", "8bit"):
         raise ProtocolError("Quantization must be null, 4bit, or 8bit")
-    if quantization and not cfg.get("quantization_justification"):
-        raise ProtocolError("Quantization requires a documented hardware justification")
     if quantization == "4bit":
         if cfg.get("quantization_type", "nf4") not in ("nf4", "fp4"):
             raise ProtocolError("Invalid 4-bit quantization type")
@@ -32,7 +30,7 @@ def loading_kwargs(cfg):
         if not torch.cuda.is_available():
             raise ProtocolError("Quantized inference requires CUDA-enabled PyTorch and an exposed NVIDIA GPU; the CPU test container cannot run this profile")
         if dtype == torch.bfloat16 and not torch.cuda.is_bf16_supported():
-            raise ProtocolError("The GPU does not support bfloat16; amend and freeze the compute profile before inference")
+            raise ProtocolError("The GPU does not support the configured bfloat16 precision")
         try:
             import importlib.metadata
             importlib.metadata.version("bitsandbytes")

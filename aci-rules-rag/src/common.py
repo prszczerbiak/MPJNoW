@@ -1,4 +1,4 @@
-"""Atomowy zapis plików, sumy kontrolne i ochrona zatwierdzonych danych."""
+"""Atomowy zapis plików i sumy kontrolne danych eksperymentu."""
 import hashlib
 import json
 import os
@@ -56,16 +56,6 @@ def read_json(path):
 
 def config(path):
     return yaml.safe_load(Path(path).read_text(encoding="utf-8"))
-
-
-def immutable_json(path, value):
-    """Dopuszcza ponowny zapis tej samej treści; odrzuca zmiany. Wymaga jednego procesu zapisującego."""
-    path = Path(path)
-    if path.exists():
-        if read_json(path) != value:
-            raise ProtocolError(f"Refusing to replace frozen artifact: {path}")
-    else:
-        write_json(path, value)
 
 
 def require_revision(value):

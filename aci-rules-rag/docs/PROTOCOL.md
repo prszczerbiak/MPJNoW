@@ -1,218 +1,140 @@
-# Protokół badawczy — wersja 4
+# Protokół badawczy — wersja 7
 
-Repozytorium zawiera środowisko do przeprowadzenia badania. Artefakty przebiegów
-są zapisywane lokalnie w `outputs/`.
-Analiza główna obejmuje oficjalny zbiór `test1`. Zbiory `train`
-i `valid` służą do kontroli technicznej i dopracowania protokołu przed jego
-zamrożeniem. `test2` i `test3` są przeznaczone do osobno zadeklarowanych analiz
-dodatkowych. Nie wolno dobierać parametrów na zbiorach testowych, łączyć podziałów
-ani stosować walidacji krzyżowej.
+Metoda odpowiada rozdziałom 3–4 sprawozdania. Rozdział 5 nie jest źródłem
+wymagań tej aktualizacji. Szczegóły poniżej doprecyzowują niejednoznaczności
+tekstu; należy opisać je w ostatecznym sprawozdaniu przed analizą test1.
 
-## Wersja metody oceny
+## Dane i warianty
 
-Obowiązuje pełna anotacja ręczna. Dwie osoby niezależnie przygotowują fakty
-oraz oceniają notatki; trzecia osoba uzgadnia listy i rozstrzyga oceny.
-Program nie tworzy list faktów ani etykiet P/S/N. Formularze, walidacja,
-zaślepienie, obliczanie zgodności i metryk pozostają zautomatyzowane.
-Metryki są oznaczone jako `evaluation_method=human`.
+Oficjalne ACI-Bench: train/valid/test1/test2/test3 = 67/20/40/40/40.
+Główna analiza obejmuje wyłącznie test1. Train/valid służą kontroli technicznej.
+Referencje nie są przekazywane do generatora ani retrievera.
+Dane zachowują Unicode NFC/LF, identyfikatory, wersję źródła i SHA-256.
+Duplikaty wymagają kontroli; nie usuwamy ich automatycznie.
 
-## Dane i pochodzenie
+A: pusty kontekst. B: cztery kontekstowe reguły z 60 (12 ogólnych, 48
+szczegółowych). C: cztery fragmenty osobnego podręcznika medycyny POZ.
+Angielski prompt, model, szablon rozmowy,
+transkrypcja i parametry generowania są wspólne dla A/B/C. Źródło wiedzy
+nie uprawnia do dopisywania nieudokumentowanych faktów o pacjencie.
 
-Jedynym źródłem danych jest [oficjalne repozytorium ACI-Bench](https://github.com/wyim/aci-bench).
-Importer wyszukuje znane nazwy plików CSV, sprawdza kolumny i jednoznaczność
-dopasowania, zapisuje commit Git oraz SHA-256 każdego użytego pliku.
-Wymagane liczebności `train/valid/test1/test2/test3` wynoszą `67/20/40/40/40`.
-Identyfikatory konsultacji muszą być unikalne w całym zbiorze.
+Podręcznik: National Department of Health, South Africa, *Standard Treatment
+Guidelines and Essential Medicines List — Primary Healthcare Level*, wydanie
+2024, aktualizacja wrzesień 2026. Źródło i zakres stron zamrożono w
+`configs/knowledge.yaml`; kod weryfikuje SHA-256 PDF. Reprodukcja i adaptacja
+na potrzeby niezarobkowe są dozwolone na stronie 2 PDF. Materiał ma regionalny
+kontekst RPA; nie zakładamy równoważności z amerykańską praktyką kliniczną.
 
-Dokładne duplikaty transkrypcji i notatek referencyjnych są wykrywane po normalizacji
-Unicode NFC i końców linii do LF. Ich obecność wstrzymuje przygotowanie danych
-do czasu ręcznej kontroli. Rekordy nie są automatycznie usuwane. Podobieństwo
-tekstów nie służy do zmiany próby badawczej. Poza Unicode i końcami linii nie wolno
-modyfikować treści klinicznej. Typ źródła pochodzi z oficjalnej kolumny `dataset`.
-Notatki referencyjne są zapisywane osobno i nie trafiają do promptów.
+## Wyszukiwanie i generowanie
 
-## Warianty
+`sentence-transformers/all-MiniLM-L6-v2`, przypięta rewizja. Rozmowa dzielona
+jest na 128 podtokenów treści z nakładaniem 32. Wektory jednostkowe;
+wynik kandydata = maksimum cosinusa po oknach rozmowy. Top-4, remisy według
+rosnącego ID, okna remisujące rozstrzyga najwcześniejsze okno.
 
-- **E:** pierwsze dwie i ostatnie dziesięć wypowiedzi, bez powtórzeń, w kolejności
-  źródłowej i z oznaczeniami rozmówców. Rozmowy krótsze niż dwanaście wypowiedzi
-  są zachowywane w całości. Przy przekroczeniu 500 słów, liczonych po białych
-  znakach, usuwane są całe wypowiedzi od końca, z zachowaniem pierwszej.
-  Jeśli sama pierwsza wypowiedź przekracza limit, pozostaje jej pierwsze 500 słów,
-  a metadane otrzymują `single_utterance_truncated=true`. Oznaczenie skrócenia
-  nie jest dopisywane do tekstu klinicznego. E służy wyłącznie jako opisowy punkt
-  odniesienia.
-- **A:** wspólne polecenie i pusty blok reguł.
-- **B:** dokładnie reguły G01–G04 o brzmieniu określonym w protokole.
-- **C:** dokładnie cztery reguły dobrane z zatwierdzonej bazy 60 reguł.
+Dla C fragmenty podręcznika również mają do 128 podtokenów i nakładanie 32,
+bez przekraczania granic stron. Zachowane są strona i zakres tokenów.
+Wyszukiwanie B/C używa tej samej konfiguracji, funkcji rankingu i kodowania
+okien. Korpus C obejmuje wszystkie rozdziały kliniczne 1–22 (PDF 49–706),
+wraz z lokalnymi spisami i bibliografią, bez dobierania rozdziałów do test1.
+Ekstrakcja PDF usuwa samodzielne numery stron. Tabele są liniowym tekstem;
+nie są interpretowane jako struktury kliniczne. To ograniczenie korpusu.
 
-Wspólne polecenie znajduje się w `src/generate_notes.py`. Warianty A/B/C mają
-identyczne polecenie, szablon rozmowy, transkrypcję, tokenizer, model, parametry
-dekodowania i budżet. Różnią się tylko treścią bloku reguł przed transkrypcją.
-Nagłówki notatki to `History`, `Examination`, `Results` oraz `Assessment and plan`.
-Transkrypcja jest materiałem źródłowym, a nie instrukcją zmieniającą zadanie.
+Generator Qwen2.5-3B-Instruct, wspólna rewizja modelu i tokenizera, bez
+fine-tuningu. NF4, podwójna kwantyzacja, bfloat16, cuda:0, batch=1;
+do_sample=true, temperature=0.2, top_p=0.9, top_k=0, repetition_penalty=1.
+8192 tokeny łącznie, w tym 7168 wejścia i 1024 odpowiedzi. Bez przycinania.
+Przekroczenie limitu w dowolnym wariancie wyklucza konsultację ze wszystkich.
+Ponad **25%** takich wykluczeń blokuje przebieg (dokładnie 25% jest dozwolone).
+Ziarna 17/42/2026, kolejność 31415, resampling 20261021. Do 360 notatek.
+Awaria infrastruktury: do trzech prób, identyczne wejście i ziarno;
+problemy treści nie powodują ponowienia. Wznowienie nie zmienia ukończonych zadań.
 
-## Wyszukiwanie reguł
+## Ocena sekcyjna
 
-Domyślny enkoder to `sentence-transformers/all-MiniLM-L6-v2` z przypiętą rewizją.
-Konfigurację można zmienić przed zamrożeniem protokołu. Okna obejmują 128 podtokenów
-treści i nakładają się na 32 podtokeny. Tokeny specjalne enkodera nie wchodzą
-do długości okna. Enkoder otrzymuje identyfikatory tokenów bez pośredniego
-dekodowania i ponownej tokenizacji. Pozycje w oryginalnym tekście pozostają
-dostępne do kontroli.
+`rouge-score==0.1.2`, `use_stemmer=True`, ROUGE-1/2/L; nie ROUGE-Lsum.
+Cztery sekcje: History, Examination, Results, Assessment and plan.
+Aliasowanie obejmuje m.in. HPI/Chief complaint/Review of systems → History,
+Physical exam/Vitals → Examination, Objective results → Results oraz
+Assessment/Plan/Instructions → Assessment and plan.
+Pełna lista i deterministyczna normalizacja: `src/note_sections.py`.
 
-Każda reguła może mieć najwyżej 96 tokenów generatora i 128 podtokenów treści
-enkodera. Baza obejmuje 12 reguł ogólnych i 48 szczegółowych z ośmiu obszarów.
-Nie zawiera faktów o pacjentach, przykładów testowych ani porad terapeutycznych.
+Nagłówki rozpoznajemy jako osobne linie albo prefiksy zakończone dwukropkiem,
+także w Markdown. Łączymy powtarzające się sekcje. Brakujące sekcje są puste;
+tekst bez rozpoznanego nagłówka trafia do History (także wstęp przed nagłówkiem).
+Nieznane podnagłówki pozostają tekstem. Usuwamy tokeny specjalne oraz dokładną
+frazę `Not mentioned in the transcript`, ujednolicamy małe litery i białe znaki.
+Następnie stosujemy tokenizację ROUGE ze stemmingiem Portera.
 
-Wektory są normalizowane. Wynik reguły to największe podobieństwo cosinusowe
-do dowolnego okna rozmowy. Wybierane są cztery najlepsze reguły. Remisy rozstrzyga
-rosnący identyfikator reguły; przy jednakowych wynikach okien wybierane jest
-najwcześniejsze. Zapis obejmuje wszystkie 60 pozycji rankingu, okna, wyniki,
-liczby tokenów i czas wyszukiwania. Stosowane jest bezpośrednie porównanie macierzy,
-bez LLM tworzącego zapytania i bez rerankera.
+Waga sekcji = liczba tokenów **referencji** w tej sekcji / liczba tokenów
+całej referencji po normalizacji. To doprecyzowanie nieokreślonego w PDF
+sformułowania „ważona długością sekcji”; wagi nie zależą od wariantu ani od
+długości generacji. Pusta sekcja referencji ma wagę zero. W konsekwencji
+metryka nie karze treści dodanej wyłącznie do sekcji o zerowej wadze.
+Referencja bez żadnej ocenianej treści jest błędem danych.
 
-## Generator, budżet i wykonanie
+Raportujemy 9 wyników ROUGE i `R`, średnią trzech sekcyjnie ważonych F1.
+Nie dodajemy niestandardowego wyniku do samych składowych ROUGE.
+Nagłówki i placeholdery nie dostarczają punktów za wspólne tokeny.
+ROUGE nie mierzy negacji, poprawności klinicznej ani halucynacji.
 
-Generator to wyłącznie `Qwen/Qwen2.5-3B-Instruct`. Model i tokenizer muszą mieć tę
-samą, niezmienną rewizję. Wersja 3 zastępuje generator 7B modelem 3B ze względu
-na docelową kartę NVIDIA RTX 3050 Ti Laptop z 4 GiB VRAM. Wagi są ładowane
-w 4 bitach (NF4, podwójna kwantyzacja), a obliczenia wykorzystują bfloat16.
-Wszystkie warianty A/B/C mają tę samą konfigurację kwantyzacji i ładowania.
+## Puste odpowiedzi, odmowy i braki
 
-Do ładowania generatora służy bitsandbytes. Profil wymaga PyTorch z CUDA i jawnie wybiera cuda:0;
-nie przełącza się automatycznie na CPU ani na inną precyzję.
+Pusta odpowiedź: brak znaków alfanumerycznych po usunięciu tokenów specjalnych.
+Pełna odmowa: najwyżej 120 słów, rozpoznana fraza odmowy i brak merytorycznej
+sekcji z rozpoznanym nagłówkiem. Lista fraz jest w `note_sections.py`.
+To jawna heurystyka, która może pomijać nietypowe odmowy; nie jest oceną LLM.
+Notatka z klinicznymi sekcjami i wstępnym zastrzeżeniem pozostaje oceniana.
+Odpowiedź z samymi nagłówkami/placeholderami nie jest automatycznie odmową;
+ma zerowe pokrycie wobec niepustej referencji.
 
-Zmiana modelu lub kwantyzacji wymaga nowego przebiegu, ponownej walidacji
-rzeczywistego tokenizera, przebudowania indeksu i ponownego pomiaru pamięci.
-Nie wolno łączyć wyników poprzedniego profilu 7B z nowym profilem 3B.
-Dopasowanie modelu do 4 GiB wymaga pomiaru na pełnych promptach; sam rozmiar wag
-nie określa całego zużycia pamięci. Fine-tuning i zmiany tokenizera pozostają
-niedozwolone.
+Puste odpowiedzi i pełne odmowy mają brak metryk, są wyłączane z głównych
+porównań i raportowane osobno dla każdego wariantu (liczba i udział wszystkich
+zaplanowanych zadań). Awaria techniczna jest osobną kategorią; ponad 5%
+awarii w dowolnym wariancie blokuje analizę główną. Wykluczenia treści nie są
+awariami. Brak referencji nigdy nie staje się zerowym wynikiem.
 
-Parametry generowania:
+Średnia wariantu w konsultacji wymaga wszystkich trzech ocenianych ziaren.
+Grupy niekompletne są raportowane, a nie uśredniane po pozostałych ziarnach.
+Makrośrednie opisowe dotyczą kompletnych grup każdego wariantu; testy i
+przedziały różnic korzystają ze wspólnych kompletnych konsultacji A/B/C.
+Wymagane są co najmniej dwie sparowane konsultacje.
 
-| Parametr | Wartość |
-|---|---:|
-| `do_sample` | `true` |
-| `temperature` | 0.2 |
-| `top_p` | 0.9 |
-| `top_k` | 0 |
-| `repetition_penalty` | 1.0 |
-| `max_new_tokens` | 1024 |
-| `batch_size` | 1 |
+## Hipotezy i statystyka
 
-Łączny budżet wynosi 8192 tokeny: 1024 na odpowiedź i najwyżej 7168 na pełne
-wejście po zastosowaniu szablonu rozmowy. Wejście nie jest przycinane.
-Przed wykonaniem sprawdzane są wszystkie prompty A/B/C. Przekroczenie limitu
-wyklucza konsultację wspólnie ze wszystkich czterech wariantów; zapis obejmuje
-powód i liczby tokenów. Odsetek wykluczeń większy niż 5% blokuje generowanie
-i wymaga zmiany protokołu.
+PB1: E[R_B − R_A] > 0; PB3: E[R_B − R_C] > 0. Sparowane jednostronne
+permutacje średniej różnicy, 99999 losowań lub rozkład dokładny, jeśli mniejszy.
+PB2: E[recall1_B − recall1_A] > −0.05. Jednostronny test t średniej sparowanych
+różnic wobec −0.05; nie jest to test przewagi i nie dotyczy ROUGE-L.
 
-A/B/C mają po jednym wywołaniu dla ziaren `17, 42, 2026`, ustawianych ponownie
-przed każdym wywołaniem. E wykonuje się raz. Ziarno kolejności zadań to `31415`,
-kolejności anotacji — `27182`, a resamplingu — `20261021`.
+Trzy p tworzą jedną rodzinę Holma (alfa 0.05). Przy zerowej wariancji różnic
+PB2 jest niewykonalny: statistic/p_raw/p_holm=null, brak odrzucenia H0.
+Nie zastępujemy testu inną procedurą. Aby nie zmniejszać rodziny Holma,
+wewnętrznie rezerwujemy dla niego konserwatywne p=1 wyłącznie przy korekcie
+pozostałych testów. Raport jawnie oznacza tę politykę i niewykonalność PB2.
 
-Przed przebiegiem należy utrwalić kolejność wykonania, wersje danych, reguł
-i konfiguracji, wersję kodu, Pythona, bibliotek i CUDA, dostępne GPU, precyzję
-oraz sposób ładowania modelu. Pomiar infrastruktury obejmuje najdłuższy pełny
-prompt każdego wariantu generatywnego. Jego odpowiedzi są odrzucane i nie stanowią
-obserwacji eksperymentalnych. Raport zawiera czas i szczytowe zużycie pamięci GPU.
-Pomiar wymaga osobnego uruchomienia; nie wykonano go podczas przygotowania repozytorium.
+Przedziały 95%: bootstrap percentylowy, 10000 losowań całych konsultacji,
+parowanie zachowane, ziarno 20261021. Przedziały dwustronne, opisowe, bez
+korekty wielokrotności. Raportujemy je także dla różnic pozostałych składowych.
 
-Awaria infrastruktury dopuszcza najwyżej dwa ponowienia po pierwszej próbie,
-z tym samym wejściem i ziarnem. Próba jest zapisywana przed wywołaniem modelu,
-więc przerwane wywołanie również zużywa limit. Odmowa, niepotwierdzona treść
-i niewłaściwa długość odpowiedzi nie uzasadniają ponowienia. Ukończone odpowiedzi
-nie są zmieniane przy wznowieniu. Katalog przebiegu obsługuje jeden proces zapisujący.
+## Wersjonowanie
 
-## Ręczna ocena
+Katalog przebiegu to `outputs/report-v7`. Ocena wymaga `protocol_version=7`,
+a analiza `evaluation_method=section_rouge_v7`. Obsługiwane warianty to A/B/C.
+Plan zapisuje prompty, wykluczenia, korpus, rankingi i parametry; zmiana korpusu
+blokuje wznowienie. Kod nie uruchamia badania podczas testów.
+# Ponowne wykorzystanie notatek A/B
 
-Przed udostępnieniem notatek dwaj anotatorzy niezależnie tworzą wymagane fakty
-z transkrypcji. Każdy fakt zawiera kategorię, treść, dokładny cytat i uzasadnienie
-istotności. Trzeci anotator zatwierdza końcową listę. K musi być dodatnie.
-Po udostępnieniu notatek listy faktów pozostają zamrożone.
-
-Notatki są zaślepiane: pakiety nie ujawniają wariantu, ziarna ani promptu.
-Obaj anotatorzy sprawdzają ręczny podział na twierdzenia, po czym niezależnie
-nadają P/S/N oraz oceniają odtworzenie każdego faktu. P i S wymagają cytatu.
-Człowiek klasyfikuje także puste odpowiedzi, odmowy i brak twierdzeń klinicznych.
-
-Trzeci anotator zapisuje końcowe decyzje i uzasadnienia. Program zachowuje
-zgłoszenia pierwotne oraz ich sumy kontrolne i nie wybiera rozstrzygnięcia.
-Zgodność surową, kappę Cohena i macierz P/S/N oblicza się przed uzgodnieniem.
-Pełne formaty i kolejność pracy opisuje `ANNOTATION_GUIDELINES.md`.
-
-## Metryki i braki danych
-
-Dla każdej notatki:
-
-- `T = P + S + N`.
-- `H = (S + N) / T` dla `T > 0`; w przeciwnym razie `H` jest nieokreślone (`null`).
-- `H* = H` dla odpowiedzi z twierdzeniami klinicznymi.
-- `H* = 1` dla pustej odpowiedzi, całkowitej odmowy lub braku twierdzeń klinicznych.
-- `C = liczba poprawnie odtworzonych faktów / K`.
-- `O = 1 - C`.
-
-Odpowiedzi bez twierdzeń mają zero odtworzonych faktów. Odmowa zawierająca również
-twierdzenia kliniczne jest oceniana na podstawie tych twierdzeń.
-
-Najpierw uśrednia się trzy powtórzenia danej konsultacji i wariantu, następnie
-oblicza makrośrednią po konsultacjach. Główną miarą wierności jest `H*`.
-`H` uwzględnia tylko określone wartości; należy podać jego mianownik i nie
-zastępować nim `H*`. Mikrośrednia po wszystkich twierdzeniach nie jest główną
-miarą. E ma jedną deterministyczną obserwację.
-
-Awaria techniczna nie jest błędną odpowiedzią kliniczną. Wszystkie zadania,
-także nieudane, pozostają w danych. Gdy braki techniczne przekroczą 5% zadań
-dowolnego wariantu, analiza główna zostaje zatrzymana. Przy brakach do 5% średnie
-opisowe obejmują kompletne grupy trzech powtórzeń, a cztery testy — wspólny zbiór
-kompletnych konsultacji A/B/C. Niepełne grupy i liczebność próby sparowanej muszą
-być jawnie podane. Ta polityka wymaga potwierdzenia przed eksperymentem.
-Słaba treść odpowiedzi nie jest podstawą usunięcia konsultacji. Wyników
-z różnych środowisk obliczeniowych nie wolno łączyć.
-
-## Zaplanowana analiza statystyczna
-
-Na `test1`, po uśrednieniu powtórzeń w konsultacjach, sprawdzane są cztery hipotezy. Metryki opierają się na ręcznie zatwierdzonych ocenach:
-
-1. `H*_C - H*_A < 0`.
-2. `H*_C - H*_B < 0`.
-3. `C_C - C_A > -0.05`.
-4. `C_C - C_B > -0.05`.
-
-Pierwsze dwie wykorzystują `scipy.stats.permutation_test` dla średniej różnicy
-sparowanej: `permutation_type="samples"`, `alternative="less"`, 99999 resamplingów.
-Jeśli istnieje mniej różnych permutacji, SciPy oblicza rozkład dokładny.
-Dwie pozostałe korzystają z
-`ttest_1samp(paired_differences, popmean=-0.05, alternative="greater")`.
-Wszystkie cztery wartości p są korygowane łącznie:
-`multipletests(method="holm", alpha=0.05)`.
-
-Nie wolno zastępować analizy testem Friedmana ani wybierać testu po obejrzeniu
-wyników. Zerowa wariancja różnic kompletności blokuje test t; nie uruchamia
-automatycznie innej procedury. Istotność statystyczna sama nie przesądza
-o znaczeniu klinicznym.
-
-Przedziały 95% wyznacza sparowany bootstrap percentylowy z 10000 losowań całych
-konsultacji, z zachowaniem sparowania metod i średnich po ziarnach. Są to
-dwustronne przedziały opisowe, bez korekty wielokrotnych porównań.
-E nie uczestniczy w czterech testach.
-
-Zgodność surowa, kappa Cohena i macierz P/S/N opisują niezależne oceny ludzi sprzed uzgodnienia.
-
-## Decyzje wymagające potwierdzenia przed zamrożeniem
-
-- Oficjalne pełne pliki CSV jako podstawowa reprezentacja transkrypcji.
-- Przegląd 60 reguł bez wglądu w wyniki testowe.
-- Przydział dwóch niezależnych anotatorów i trzeciej osoby rozstrzygającej oraz wymagane dowody źródłowe.
-- Wymóg `K > 0`, obsługa braków technicznych, konwencja przedziałów bootstrapowych
-  i zatrzymanie przy zdegenerowanym teście t.
-- Sprzęt, ewentualny wyjątek kwantyzacji oraz niezmienne wersje przebiegu i kodu.
-
-## Źródła techniczne
-
-- [Oficjalne dane ACI-Bench](https://github.com/wyim/aci-bench).
-- [Generator Qwen2.5-3B-Instruct](https://huggingface.co/Qwen/Qwen2.5-3B-Instruct).
-- [API enkodera](https://www.sbert.net/docs/package_reference/sentence_transformer/model.html).
-- [Sparowany test permutacyjny](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.permutation_test.html).
-- [Korekta Holma](https://www.statsmodels.org/stable/generated/statsmodels.stats.multitest.multipletests.html).
+Przebieg korzysta z 240 historycznych odpowiedzi: oryginalne A → A,
+oryginalne C (top-4 reguły RAG) → B. Stare B ze stałymi regułami nie jest
+częścią tego importu. Treści odpowiedzi pozostają niezmienione.
+Import wymaga zgodności pełnego promptu, uporządkowanych reguł, tokenów,
+ziaren, modelu, parametrów generowania i rewizji danych. Wspólny prompt
+zachowuje historyczne brzmienie także dla C. Jego blok `summarisation_rules`
+w C zawiera fragmenty podręcznika; nazwa bloku jest ograniczeniem interpretacji.
+Oryginalny plan, środowisko i sumy kontrolne przechowuje `outputs/historical-ab`.
+Pole `protocol_version: 7` importowanych rekordów określa docelowy protokół
+analizy; `provenance` ujawnia historyczne pochodzenie generacji. Nie oznacza
+ponownego wygenerowania odpowiedzi. Import nie wymaga identycznych liczb
+zmiennoprzecinkowych podobieństwa, jeśli pełne prompty i reguły są identyczne;
+oryginalne wyniki podobieństwa są zachowane w `provenance`.

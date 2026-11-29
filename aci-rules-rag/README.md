@@ -1,177 +1,120 @@
-# ACI Rules RAG
+# ACI Rules RAG — protokół sprawozdania (v7)
 
-## Cel projektu
+Projekt porównuje trzy sposoby generowania anglojęzycznych notatek z rozmów
+ACI-Bench. Metoda odpowiada rozdziałom 3–4 sprawozdania.
 
-Projekt bada wpływ doboru reguł streszczania na wierność i kompletność notatek
-klinicznych generowanych z anglojęzycznych transkrypcji ACI-Bench. Obejmuje
-przygotowanie danych, wyszukiwanie reguł, lokalne generowanie notatek,
-**ręczną ocenę ich treści** i analizę statystyczną.
-
-Człowiek tworzy wymagane fakty, dzieli notatki na twierdzenia, przypisuje etykiety
-i ocenia kompletność. Program przygotowuje formularze, sprawdza ich strukturę
-oraz obecność cytatów, a następnie liczy metryki. Nie proponuje ani nie wybiera
-ocen merytorycznych. Projekt ma charakter badawczy.
-
-## Metoda
-
-Generator `Qwen/Qwen2.5-3B-Instruct` pracuje w trzech wariantach. Dodatkowy
-wariant ekstrakcyjny stanowi punkt odniesienia.
-
-| Wariant | Sposób przygotowania notatki |
+| Wariant | Dodatkowy kontekst |
 |---|---|
-| E | Pierwsze dwie i ostatnie dziesięć wypowiedzi, do 500 słów |
-| A | Generowanie bez dodatkowych reguł |
-| B | Generowanie z czterema stałymi regułami G01–G04 |
-| C | Generowanie z czterema regułami dobranymi do konsultacji |
+| A | Brak |
+| B | Cztery reguły streszczania dobrane do rozmowy z bazy 60 reguł |
+| C | Cztery fragmenty wiedzy medycznej dobrane z osobnego podręcznika POZ |
 
-Baza zawiera 12 reguł ogólnych i 48 szczegółowych. Wyszukiwanie wykorzystuje
-`sentence-transformers/all-MiniLM-L6-v2`, okna 128 podtokenów z nakładaniem 32
-i maksimum podobieństwa cosinusowego dla każdej reguły.
+Generator: `Qwen/Qwen2.5-3B-Instruct`, NF4, bfloat16, CUDA. Warianty różnią
+się tylko treścią dodatkowego kontekstu. Wszystkie mają wspólny prompt,
+parametry i ziarna 17/42/2026. Budżet: 7168 tokenów wejścia + 1024 odpowiedzi.
+Retriever: `all-MiniLM-L6-v2`, okna rozmowy 128/32, maksimum podobieństwa
+kosinusowego, top-4. Bez przycinania wejścia; wykluczenia wspólne dla A/B/C.
+Przebieg blokuje dopiero przekroczenie 25% wykluczonych konsultacji.
+Analiza główna: test1, 40 konsultacji, do 360 notatek.
 
-Warianty A/B/C stosują te same ustawienia i ziarna 17, 42, 2026. Budżet wynosi
-8192 tokeny: do 7168 na prompt i 1024 na odpowiedź. Oficjalne podziały to
-train — 67, valid — 20 oraz test1/test2/test3 — po 40 konsultacji.
-Analiza główna obejmuje `test1`: bez wykluczeń powstaje **400 notatek**,
-czyli 40 dla E oraz po 120 dla A/B/C.
+## Podręcznik dla C
 
-## Ręczna ocena
+Wybrano **Standard Treatment Guidelines and Essential Medicines List for South
+Africa — Primary Healthcare Level**, wydanie 8 (2024), aktualizacja wrzesień
+2026, National Department of Health. Jest to obszerny podręcznik postępowania
+klinicznego w POZ: choroby przewlekłe, infekcje, dolegliwości narządowe,
+zdrowie psychiczne i inne problemy ambulatoryjne. Nie jest to podręcznik
+jednej specjalizacji ani baza reguł pisania streszczeń.
 
-Obowiązuje pierwotna procedura z dwiema niezależnymi ocenami i trzecią osobą
-rozstrzygającą. Dwóch wykonawców projektu nie zastępuje trzeciej niezależnej
-roli bez jawnej zmiany protokołu.
+[Źródło wydawcy](https://www.health.gov.za/nhi-edp-stgs-eml/).
+Dokładny URL, SHA-256, wydanie i zakres stron są w `configs/knowledge.yaml`.
+Strona 2 PDF zezwala na kopiowanie i adaptację do zastosowań niezarobkowych.
+Indeks obejmuje strony PDF 49–706 (rozdziały kliniczne 1–22 wraz z ich
+bibliografią); pomija wstęp, globalny spis treści i dodatki administracyjne.
+Korpus ma kontekst południowoafrykański, nie amerykański; jest to ograniczenie
+porównania z ACI-Bench, a nie założenie równoważności zaleceń klinicznych.
+Źródło dobrano ze względu na zakres POZ, bez dostrajania do wyników test1.
 
-1. Obaj anotatorzy niezależnie tworzą listy faktów z 40 transkrypcji przed
-   udostępnieniem notatek. Trzeci anotator uzgadnia końcowe listy.
-2. Notatki są zaślepiane i ręcznie dzielone na twierdzenia. Podział sprawdzają
-   obaj główni anotatorzy przed niezależnym nadawaniem etykiet.
-3. Każdy z nich ocenia wszystkie 400 notatek: etykiety P/S/N, cytaty,
-   uzasadnienia oraz odtworzenie każdego wymaganego faktu.
-4. Trzeci anotator zapisuje rozstrzygnięcia. Zgodność anotatorów oblicza się
-   na ocenach sprzed uzgodnienia.
+## Metryki
 
-Pełne formularze, definicje i polecenia zawiera
-[instrukcja anotacji](docs/ANNOTATION_GUIDELINES.md).
-Walidacja cytatu potwierdza jego obecność, a nie zgodność znaczenia.
+ROUGE-1/2/L (precision, recall, F1) obliczamy osobno dla czterech sekcji.
+Średnią ważymy liczbą tokenów **sekcji referencyjnej** po normalizacji.
+Główna miara `R = (ROUGE-1 F1 + ROUGE-2 F1 + ROUGE-L F1) / 3`.
+ROUGE-1 recall służy dodatkowo do testu niegorszości.
 
-## Profil sprzętowy i instalacja
+Normalizacja usuwa rozpoznane nagłówki, tokeny specjalne i frazę
+`Not mentioned in the transcript`; stosuje małe litery i angielski stemming.
+Parser obsługuje nagłówki generatora oraz odpowiedniki w referencjach ACI-Bench.
+Puste odpowiedzi i pełne odmowy są raportowane oddzielnie i wykluczane.
+Awaria techniczna jest odrębną kategorią. Średnia konsultacji wymaga trzech
+ocenianych odpowiedzi; nie zastępujemy jej średnią z dwóch ziaren.
 
-Generator używa kwantyzacji NF4, podwójnej kwantyzacji i obliczeń bfloat16.
-Do generowania potrzebna jest karta NVIDIA udostępniona PyTorch przez CUDA.
-Ręczna anotacja i obliczanie metryk nie wymagają modelu oceniającego ani GPU.
-Wersje i platformę sprawdzonego środowiska opisuje nagłówek `requirements.lock`.
+- PB1: jednostronny test permutacyjny R, B–A.
+- PB2: jednostronny test t dla różnic ROUGE-1 recall B–A, próg −0,05.
+- PB3: jednostronny test permutacyjny R, B–C.
 
-Wymagane są Python 3.11.x (docelowo 3.11.11), Git i zależności projektu.
-Polecenia wykonuje się w katalogu `aci-rules-rag`:
+Korekta Holma obejmuje rodzinę trzech testów. Bootstrap percentylowy 95%
+losuje całe sparowane konsultacje. ROUGE mierzy podobieństwo leksykalne,
+a nie poprawność kliniczną czy halucynacje.
+Szczegóły decyzji nieokreślonych w sprawozdaniu: `docs/PROTOCOL.md`.
 
-```bash
-python -m venv .venv
-```
+## Instalacja i wykonanie
 
-Po aktywacji środowiska zainstaluj zależności i sprawdź projekt:
+Zachowane 240 notatek (120 A i 120 B) znajduje się w `outputs/report-v7`.
+Źródłowa kopia wraz z planem i środowiskiem jest w `outputs/historical-ab`;
+nie usuwaj jej podczas czyszczenia wyników. `configs/reuse.yaml` wskazuje tę
+kopię, a pipeline sprawdza jej sumy kontrolne, parametry generatora i pełne
+prompty przed importem. Historyczny wariant C (reguły RAG) jest mapowany na
+obecny B; historyczny B ze stałymi regułami nie jest importowany.
+Wspólny prompt zachowuje historyczne brzmienie, również dla wiedzy medycznej C
+(blok kontekstu nadal nazywa się `summarisation_rules`). Oryginalne etykiety,
+identyfikatory i wyniki retrievalu pozostają w metadanych pochodzenia.
+
+`python -m src.pipeline run` wykorzysta zachowane A/B, wygeneruje brakujące
+120 notatek C i obliczy metryki oraz statystyki. Nie trzeba ręcznie łączyć plików.
+Przed ukończeniem C plik `metrics.csv` zawiera tylko dostępne A/B; pełne
+porównania trzech wariantów wymagają zakończenia generowania C.
+
+W katalogu `aci-rules-rag`, w aktywnym środowisku Python 3.11, wystarczą
+**dwa polecenia** — instalacja jednorazowo, potem uruchomienie eksperymentu:
 
 ```bash
 python -m pip install -r requirements.txt
-python scripts/verify_environment.py
+python -m src.pipeline run
 ```
 
-Do odtworzenia środowiska CUDA użyj indeksu PyTorch zgodnego z wersją CUDA
-w nagłówku pliku zależności. Przykładowo dla zapisanego profilu CUDA 12.8:
+`run` sam pobiera oficjalne ACI-Bench w przypiętej wersji oraz podręcznik,
+przygotowuje dane, sprawdza tokenizery, buduje oba indeksy, dobiera kontekst,
+sprawdza budżety, generuje notatki i oblicza ROUGE/R oraz analizę PB1–PB3.
+Do generowania wymagana jest karta NVIDIA z CUDA zgodna z konfiguracją.
+Pierwsze przygotowanie wymaga dostępu do sieci na pobranie źródeł i modeli.
+
+Po przerwaniu powtórz **to samo polecenie**. Pipeline pomija niezmienione,
+ukończone etapy, a generator wznawia brakujące zadania. Błąd zatrzymuje potok
+przed następnym etapem. Szczegółowe logi etapów są w `.pipeline/*.log`
+w katalogu wyników; terminal pokazuje krótki postęp. Istniejący checkout
+danych nie jest resetowany.
+
+Dwa polecenia pomocnicze, jeśli potrzebujesz tylko części pracy:
 
 ```bash
-python -m pip install -r requirements.lock --extra-index-url https://download.pytorch.org/whl/cu128
+python -m src.pipeline prepare   # przygotowanie i plan, bez generowania
+python -m src.pipeline evaluate  # ocena istniejących notatek i statystyka na CPU
 ```
 
-Testy używają danych syntetycznych, atrap i małej losowej architektury Qwen.
-Nie pobierają wag pełnego modelu i nie wykonują badania.
+Sama ocena wymaga tylko `requirements.evaluation.txt`.
+Opcjonalny benchmark GPU włączysz przez `python -m src.pipeline run --benchmark`.
+Katalog wyników pochodzi z `configs/experiment.yaml`; można go wskazać przez
+`--output`. Wszystkie etapy pipeline używają wtedy tego samego katalogu.
+Osobne moduły pozostają dostępne do diagnostyki, ale nie trzeba ich wywoływać
+w zwykłym przebiegu.
 
-## Uruchomienie potoku
-
-### 1. Dane i konfiguracja
-
-Klonowanie wykonuje się tylko raz, do nieistniejącego katalogu docelowego:
-
+Wyniki nowej metody trafiają do `outputs/report-v7/`: `generations.jsonl`,
+`metrics.csv`, `consultation_means.csv`, `macro_means.csv`, `statistics.json`
+i `missingness.json`. W rekordach generacji zapisujemy wersję protokołu.
 ```bash
-git clone https://github.com/wyim/aci-bench.git data/raw/aci-bench
-git -C data/raw/aci-bench checkout b909b2bb9cf1d19de08df15cddde7bd0179665e4
-python -m src.prepare_data
-python scripts/verify_tokenizers.py --resolve-revisions
-python -m src.configure_run
+python -m pytest -q
 ```
 
-`configure_run` utrwala identyfikator, sumy źródeł i rewizję generatora.
-Nie należy wykonywać go ponownie dla zamrożonego, istniejącego przebiegu.
-
-### 2. Generowanie
-
-```bash
-python -m src.build_index
-python -m src.retrieve_rules --split test1
-python -m src.generate_notes plan
-python -m src.generate_notes benchmark --execute
-python -m src.generate_notes run --execute
-```
-
-Plan sprawdza wszystkie budżety; pomiar weryfikuje czas i pamięć najdłuższych
-promptów. Wykluczenia dotyczą wspólnie wszystkich wariantów, a ponad 5%
-wykluczeń blokuje przebieg. Ukończone zadania nie są powtarzane przy wznowieniu.
-
-**Jeżeli istnieje już kompletny plik `outputs/generations.jsonl`, przejdź do
-anotacji.** Zmiana procedury oceny nie wymaga ponownego generowania notatek.
-
-### 3. Fakty i anotacja notatek
-
-Przygotuj puste pakiety list faktów:
-
-```bash
-python -m src.prepare_annotation facts
-```
-
-Następnie wykonaj ręczne etapy opisane w [instrukcji](docs/ANNOTATION_GUIDELINES.md):
-`submit-facts` dla obu anotatorów oraz `freeze-facts` dla każdej konsultacji.
-Po zamrożeniu wszystkich list udostępnij zaślepione notatki:
-
-```bash
-python -m src.prepare_annotation notes
-```
-
-Ludzie przygotowują podziały twierdzeń (`freeze-claims`), niezależne oceny
-(`submit-rating`) i decyzje końcowe (`adjudicate`). Nazwy w nawiasach oznaczają
-polecenia `python -m src.annotate`; każde przyjmuje ścieżkę ręcznie wypełnionego
-pliku JSON. Przykłady wszystkich formatów podaje instrukcja.
-
-### 4. Metryki i analiza
-
-Po ukończeniu niezależnych ocen i wszystkich rozstrzygnięć:
-
-```bash
-python -m src.annotate agreement outputs/agreement.json
-python -m src.compute_metrics
-python -m src.aggregate_results
-```
-
-Program oblicza H, H*, C i O z zatwierdzonych ocen, średnie po powtórzeniach
-i konsultacjach, zaplanowane testy sparowane, korektę Holma oraz bootstrap.
-Niekompletna anotacja blokuje eksport; brakujących ocen nie zastępuje model.
-
-## Struktura projektu
-
-| Element | Zawartość |
-|---|---|
-| `configs/` | Konfiguracja eksperymentu, generatora i wyszukiwania |
-| `data/` | Oficjalne dane, przetworzone konsultacje i manifesty |
-| `rules/` | Baza reguł |
-| `src/prepare_annotation.py`, `src/annotate.py` | Puste pakiety, zaślepienie, import i kontrola ręcznych ocen |
-| `src/compute_metrics.py`, `src/aggregate_results.py` | Obliczenia na zatwierdzonych ocenach |
-| `annotations/` | Zgłoszenia, fakty, podziały twierdzeń i rozstrzygnięcia |
-| `outputs/` | Wygenerowane notatki i wyniki obliczeń |
-| `docs/` | Protokół, instrukcja anotacji i opis implementacji |
-| `tests/` | Testy offline i test potoku ręcznej anotacji |
-
-## Dokumentacja i źródła
-
-- [Protokół badawczy](docs/PROTOCOL.md).
-- [Instrukcja anotacji](docs/ANNOTATION_GUIDELINES.md).
-- [Implementacja i formaty](docs/IMPLEMENTATION.md).
-- [Oficjalne dane ACI-Bench](https://github.com/wyim/aci-bench).
-- [Generator Qwen2.5-3B-Instruct](https://huggingface.co/Qwen/Qwen2.5-3B-Instruct).
-- [Enkoder all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2).
+Testy obejmują syntetyczne dane i atrapę generowania, nie stanowią wykonania
+badania klinicznego.

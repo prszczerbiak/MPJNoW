@@ -3,7 +3,7 @@ __pycache__/
 .pytest_cache/
 .setup-cache/
 *.egg-info/
-# Pobrane dane i ich lokalne kopie zapasowe.
+# Pobrane źródła danych.
 /data/raw/*
 !/data/raw/.gitkeep
 
@@ -16,10 +16,3 @@ __pycache__/
 # Notatki, pomiary, metryki, analizy i logi eksperymentu.
 /outputs/*
 !/outputs/.gitkeep
-!/outputs/logs/
-/outputs/logs/*
-!/outputs/logs/.gitkeep
-
-# Pakiety anotacji, oceny ludzi i klucze zaślepienia.
-/annotations/*
-!/annotations/.gitkeep

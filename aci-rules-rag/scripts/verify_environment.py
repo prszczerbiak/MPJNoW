@@ -20,7 +20,7 @@ def main():
     header = f"# Środowisko sprawdzone testami integracyjnymi offline\n# Python: {platform.python_version()}\n# Platforma: {platform.platform()}\n# Torch CUDA: {torch.version.cuda}\n"
     if "+cpu" in torch.__version__:
         header += "# Środowisko testowe CPU. Przed eksperymentem zapisz osobny, zweryfikowany plik zależności GPU.\n--extra-index-url https://download.pytorch.org/whl/cpu\n"
-    atomic_write(ROOT / "requirements.lock", header + "".join(f"{name}=={version}\n" for name, version in packages))
+    atomic_write(ROOT / "data/manifests/requirements.snapshot.txt", header + "".join(f"{name}=={version}\n" for name, version in packages))
     write_json(ROOT / "data/manifests/environment_validation.json",
                {"python_target": "3.11.11", "python_actual": platform.python_version(),
                 "platform": platform.platform(), "cuda": torch.version.cuda,

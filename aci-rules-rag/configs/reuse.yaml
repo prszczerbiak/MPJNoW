@@ -1,0 +1,2 @@
+# Required, checksummed local snapshot; never silently regenerate missing A/B.
+source: outputs/historical-ab

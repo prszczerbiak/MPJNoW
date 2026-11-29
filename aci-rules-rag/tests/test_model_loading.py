@@ -6,7 +6,7 @@ import torch
 import transformers
 
 from src.common import ProtocolError
-from src.generate_notes import LocalGenerator, MODEL, execute, plan_tasks, validate_config
+from src.generate_notes import LocalGenerator, MODEL, execute, validate_config
 from src.model_loading import loading_kwargs, validate_loading
 
 
@@ -63,8 +63,8 @@ def test_generator_loader_uses_pinned_model_and_quantization(configs, monkeypatc
     assert model_loader.call_args_list[0].kwargs["revision"] == configs[0]["model_revision"]
 
 
-def test_generation_records_identify_3b(tmp_path, records, rules, retrieval, tokenizer, configs):
-    plan = plan_tasks(records, rules, retrieval, tokenizer, *configs)
+def test_generation_records_identify_3b(tmp_path, records, rules, retrieval, tokenizer, configs, planner):
+    plan = planner(records, rules, retrieval, tokenizer, *configs)
     rows = execute(plan, lambda p, s: ("Synthetic response", 2), {"synthetic": True}, tmp_path)
-    assert {r["model"] for r in rows if r["variant"] != "E"} == {MODEL}
-    assert {r["model"] for r in rows if r["variant"] == "E"} == {"extractive"}
+    assert {r["model"] for r in rows} == {MODEL}
+    assert {r["variant"] for r in rows} == {"A", "B", "C"}

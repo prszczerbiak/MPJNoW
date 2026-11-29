@@ -33,7 +33,7 @@ def configs():
     gen = config(root / "configs/generator.yaml")
     exp = config(root / "configs/experiment.yaml")
     gen["model_revision"] = "a" * 40
-    exp.update(run_id="synthetic-test", code_version="synthetic-test")
+    exp.update(run_id="synthetic-test")
     return gen, exp
 
 
@@ -47,3 +47,23 @@ def records():
 def retrieval(records, rules):
     return [{"encounter_id": r["encounter_id"], "rule_id": g["rule_id"], "rank": i+1,
              "selected": i < 4, "similarity_score": 1-i/100} for r in records for i, g in enumerate(rules)]
+
+
+@pytest.fixture
+def knowledge():
+    return [{"rule_id": f"K{i:03}", "text": f"Synthetic textbook passage {i}: fever can accompany infection.",
+             "page": i + 1} for i in range(6)]
+
+
+def knowledge_ranking(records, knowledge):
+    return [{"encounter_id": r["encounter_id"], "rule_id": g["rule_id"], "rank": i+1,
+             "selected": i < 4, "similarity_score": 1-i/100} for r in records for i, g in enumerate(knowledge)]
+
+
+@pytest.fixture
+def planner(knowledge):
+    from src.generate_notes import plan_tasks
+    def plan(records, rules, retrieval, tokenizer, gen, exp):
+        return plan_tasks(records, rules, retrieval, tokenizer, gen, exp,
+                          knowledge, knowledge_ranking(records, knowledge))
+    return plan

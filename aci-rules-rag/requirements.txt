@@ -7,6 +7,8 @@ numpy
 pandas
 scipy>=1.15
 statsmodels
-scikit-learn
 pyyaml
 pytest
+rouge-score==0.1.2
+
+-r requirements.corpus.txt

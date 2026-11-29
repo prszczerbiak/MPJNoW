@@ -1,0 +1,7 @@
+# Ocena automatyczna na CPU, bez wag modeli i pobierania korpusów NLTK.
+numpy
+pandas
+scipy>=1.15
+statsmodels
+pyyaml
+rouge-score==0.1.2

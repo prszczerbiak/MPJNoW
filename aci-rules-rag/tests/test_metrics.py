@@ -1,38 +1,58 @@
 import pytest
 from src.common import ProtocolError
-from src.compute_metrics import metrics
-from src.annotate import agreement, validate_ratings
+from src.compute_metrics import compute, metrics, MEASURES, EVALUATION_METHOD
 
 
-def test_metrics():
-    result = metrics(["P", "P", "S", "N"], [True, False, True])
-    assert result["H"] == result["H_star"] == .5
-    assert result["C"] == 2/3
-    assert result["O"] == 1/3 or result["O"] == 1-2/3
+def generation(**changes):
+    return {"task_id": "t1", "encounter_id": "e1", "split": "test1", "run_id": "test",
+            "variant": "A", "protocol_version": 7, "seed": 17, "status": "ok", "response": "The patient has a cough.", **changes}
 
 
-@pytest.mark.parametrize("kind", ["empty", "refusal", "no_clinical_claims"])
-def test_empty_denominator(kind):
-    result = metrics([], [False], kind)
-    assert result["H"] is None and result["H_star"] == 1 and result["C"] == 0
+def reference(**changes):
+    return {"encounter_id": "e1", "split": "test1", "reference_note": "The patient has a cough.", **changes}
 
 
-def test_zero_required_facts_blocked():
-    with pytest.raises(ProtocolError):
-        metrics(["P"], [])
+def test_exact_match_and_empty_response():
+    assert all(v == 1 for v in metrics("The patient has a cough.", "The patient has a cough.").values())
+    assert all(v == 0 for v in metrics("The patient has a cough.", "").values())
+    assert all(v == 0 for v in metrics("cough fever", "ankle fracture").values())
 
 
-def test_agreement_before_consensus():
-    a = [{"claim_id": str(i), "label": l} for i, l in enumerate(["P", "S", "N", "P"])]
-    b = [{"claim_id": str(i), "label": l} for i, l in enumerate(["P", "N", "N", "P"])]
-    result = agreement(a, b)
-    assert result["raw_agreement"] == .75
-    assert result["cohen_kappa"] == pytest.approx(.6)
-    assert result["disagreement_matrix"][1][2] == 1
+def test_precision_recall_direction_and_stemming():
+    score = metrics("cough fever headache", "cough fever")
+    assert score["rouge1_precision"] == 1
+    assert score["rouge1_recall"] == pytest.approx(2/3)
+    assert score["rouge1_f1"] == pytest.approx(.8)
+    assert metrics("patient coughs", "patients coughing")["rouge1_f1"] == 1
 
 
-def test_coverage_needs_supported_claim():
-    rating = {"labels": [{"claim_id": "c1", "label": "N", "rationale": "Not in transcript"}],
-              "coverage": [{"fact_id": "f1", "covered": True, "claim_ids": ["c1"], "rationale": "Claim present"}]}
-    with pytest.raises(ProtocolError, match="supported"):
-        validate_ratings(rating, [{"claim_id": "c1"}], [{"fact_id": "f1"}], "source")
+def test_reference_join_uses_id_and_split():
+    frame = compute([generation()], [reference(encounter_id="other", reference_note="ankle fracture"), reference()])
+    assert frame.rougeL_f1.item() == 1
+    assert frame.evaluation_method.item() == EVALUATION_METHOD
+    with pytest.raises(ProtocolError, match="Missing reference"):
+        compute([generation()], [reference(split="train")])
+
+
+def test_failure_and_blank_are_distinct_exclusions():
+    frame = compute([generation(response=""), generation(task_id="t2", status="technical_failure")], [reference()])
+    assert frame.loc[0, MEASURES].isna().all()
+    assert frame.loc[0, "response_kind"] == "empty"
+    assert frame.loc[1, "response_kind"] == "technical_failure"
+    assert frame.loc[1, MEASURES].isna().all()
+
+
+def test_unknown_variant_is_rejected():
+    with pytest.raises(ProtocolError, match="A/B/C"):
+        compute([generation(variant="unknown")], [reference()])
+
+
+def test_missing_empty_and_duplicate_references():
+    with pytest.raises(ProtocolError, match="Missing reference"):
+        compute([generation()], [])
+    with pytest.raises(ProtocolError, match="nonempty"):
+        compute([generation()], [reference(reference_note=" ")])
+    with pytest.raises(ProtocolError, match="Duplicate reference"):
+        compute([generation()], [reference(), reference()])
+    with pytest.raises(ProtocolError, match="Duplicate task"):
+        compute([generation(), generation()], [reference()])

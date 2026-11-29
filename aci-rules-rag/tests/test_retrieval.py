@@ -32,11 +32,11 @@ def test_max_cosine_and_ties(tokenizer):
     assert ranked[0]["similarity_score"] == 1
 
 
-def test_rules_schema_and_fixed_text(rules, tokenizer):
+def test_rules_schema_and_required_text(rules, tokenizer):
     counts = validate_rules(rules, tokenizer, tokenizer)
     assert len(counts) == 60
-    rules[0]["text"] = "Altered"
-    with pytest.raises(ProtocolError, match="Fixed"):
+    rules[0]["text"] = ""
+    with pytest.raises(ProtocolError, match="Incomplete"):
         validate_rules(rules)
 
 

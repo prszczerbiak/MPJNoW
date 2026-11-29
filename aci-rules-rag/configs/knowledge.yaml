@@ -1,0 +1,14 @@
+{
+  "title": "Standard Treatment Guidelines and Essential Medicines List for South Africa: Primary Healthcare Level",
+  "author": "National Department of Health, South Africa; Essential Drugs Programme",
+  "edition": "8th edition 2024, updated September 2026",
+  "url": "https://www.health.gov.za/wp-content/uploads/2026/09/Primary-Healthcare-Standard-Treatment-Guidelines-and-Essential-Medicines-List-2024-Edition-Updated-3-September-2026.pdf",
+  "landing_page": "https://www.health.gov.za/nhi-edp-stgs-eml/",
+  "license": "Copyright National Department of Health; reproduction, copying and adaptation permitted for not-for-profit use (PDF page 2).",
+  "path": "data/raw/textbook/primary-healthcare-2024.pdf",
+  "sha256": "904da7b6c5b73e5613d36f4d0dbbc96d1f9519343fb6ba0809ad1d5d3c64a091",
+  "first_page": 49,
+  "last_page": 706,
+  "retrieved_on": "2026-11-27",
+  "scope": "All clinical chapters 1-22, including their references; excludes front matter and administrative appendices. South African primary care context."
+}
