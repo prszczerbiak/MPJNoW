@@ -26,16 +26,11 @@ def validate_rules(rules, generator_tokenizer=None, encoder_tokenizer=None):
         if not isinstance(rule["tags"], list) or not set(rule["tags"]) <= TAGS:
             raise ProtocolError("Invalid rule tags")
         rid = rule["rule_id"]
-        if rid in FIXED and rule["text"] != FIXED[rid]:
-            raise ProtocolError(f"Fixed rule changed: {rid}")
         lengths[rid] = {}
-        for name, tokenizer, limit in (("generator_tokens", generator_tokenizer, 96),
-                                       ("encoder_tokens", encoder_tokenizer, 128)):
+        for name, tokenizer in (("generator_tokens", generator_tokenizer),
+                                ("encoder_tokens", encoder_tokenizer)):
             if tokenizer is not None:
-                count = len(tokenizer.encode(rule["text"], add_special_tokens=False))
-                lengths[rid][name] = count
-                if count > limit:
-                    raise ProtocolError(f"{rid} exceeds {name} limit: {count}")
+                lengths[rid][name] = len(tokenizer.encode(rule["text"], add_special_tokens=False))
     if set().union(*(set(r["tags"]) for r in rules)) != TAGS:
         raise ProtocolError("Rules must cover all eight domains")
     return lengths

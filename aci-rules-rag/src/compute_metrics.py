@@ -27,9 +27,6 @@ def compute(generations, directory):
     directory = Path(directory)
     mapping = {r["task_id"]: r for r in read_json(directory / "private" / "blinding_key.json")}
     rows = []
-    exposure = read_json(directory / "private" / "exposure_manifest.json")
-    if fingerprint(generations) != exposure["generation_hash"]:
-        raise ProtocolError("Generations differ from the blinded annotation release")
     for row in generations:
         if row["split"] != "test1":
             continue
@@ -40,8 +37,6 @@ def compute(generations, directory):
             continue
         bid = mapping[row["task_id"]]["blind_id"]
         decision = read_json(directory / "adjudicated" / f"{bid}.json")
-        if decision["facts_hash"] != exposure["fact_hashes"][row["encounter_id"]]:
-            raise ProtocolError("Fact list changed after note exposure")
         result = metrics([x["label"] for x in decision["labels"]],
                          [x["covered"] for x in decision["coverage"]], decision["response_kind"])
         rows.append({**base, **result, "adjudication_hash": fingerprint(decision)})

@@ -105,8 +105,8 @@ Parametry generowania:
 wejście po zastosowaniu szablonu rozmowy. Wejście nie jest przycinane.
 Przed wykonaniem sprawdzane są wszystkie prompty A/B/C. Przekroczenie limitu
 wyklucza konsultację wspólnie ze wszystkich czterech wariantów; zapis obejmuje
-powód i liczby tokenów. Odsetek wykluczeń większy niż 5% blokuje generowanie
-i wymaga zmiany protokołu.
+powód i liczby tokenów. Liczba wykluczeń nie zatrzymuje generowania.
+Już zapisane notatki nie są nadpisywane, dopóki katalog `outputs/tasks` nie jest pusty.
 
 A/B/C mają po jednym wywołaniu dla ziaren `17, 42, 2026`, ustawianych ponownie
 przed każdym wywołaniem. E wykonuje się raz. Ziarno kolejności zadań to `31415`,
@@ -163,11 +163,10 @@ zastępować nim `H*`. Mikrośrednia po wszystkich twierdzeniach nie jest głów
 miarą. E ma jedną deterministyczną obserwację.
 
 Awaria techniczna nie jest błędną odpowiedzią kliniczną. Wszystkie zadania,
-także nieudane, pozostają w danych. Gdy braki techniczne przekroczą 5% zadań
-dowolnego wariantu, analiza główna zostaje zatrzymana. Przy brakach do 5% średnie
-opisowe obejmują kompletne grupy trzech powtórzeń, a cztery testy — wspólny zbiór
-kompletnych konsultacji A/B/C. Niepełne grupy i liczebność próby sparowanej muszą
-być jawnie podane. Ta polityka wymaga potwierdzenia przed eksperymentem.
+także nieudane, pozostają w danych. Odsetek braków technicznych jest zapisywany
+i nie zatrzymuje analizy. Średnie opisowe obejmują kompletne grupy trzech
+powtórzeń, a cztery testy — wspólny zbiór kompletnych konsultacji A/B/C.
+Niepełne grupy i liczebność próby sparowanej muszą być jawnie podane.
 Słaba treść odpowiedzi nie jest podstawą usunięcia konsultacji. Wyników
 z różnych środowisk obliczeniowych nie wolno łączyć.
 

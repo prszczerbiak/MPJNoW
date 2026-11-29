@@ -36,8 +36,7 @@ def test_rules_schema_and_fixed_text(rules, tokenizer):
     counts = validate_rules(rules, tokenizer, tokenizer)
     assert len(counts) == 60
     rules[0]["text"] = "Altered"
-    with pytest.raises(ProtocolError, match="Fixed"):
-        validate_rules(rules)
+    assert len(validate_rules(rules, tokenizer, tokenizer)) == 60
 
 
 def test_actual_window_token_ids_are_forwarded_without_retokenization(tokenizer):

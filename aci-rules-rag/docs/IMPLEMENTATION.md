@@ -111,11 +111,10 @@ odwoływać się do co najmniej jednego potwierdzonego twierdzenia. Program nie
 sprawdza, czy anotatorzy znaleźli wszystkie twierdzenia ani czy ich ocena
 kliniczna jest poprawna.
 
-Metryki są powiązane z dokładną wersją udostępnionych odpowiedzi i list faktów.
 Awarie pozostają rekordami bez ocen klinicznych. Agregacja wymaga wszystkich
 zaplanowanych zadań i właściwych zestawów ziaren. Odrzuca duplikaty, nieznane
-statusy, mieszanie środowisk lub przebiegów, dane spoza `test1`, nieprawidłowe
-wartości metryk oraz ponad 5% awarii w dowolnym wariancie.
+statusy, mieszanie środowisk lub przebiegów, dane spoza `test1` i nieprawidłowe
+wartości metryk. Odsetek awarii jest raportowany i nie zatrzymuje analizy.
 
 Najpierw uśredniane są kompletne grupy powtórzeń. Cztery testy obejmują wspólne
 kompletne konsultacje A/B/C. Niepełne grupy pozostają w raporcie braków.

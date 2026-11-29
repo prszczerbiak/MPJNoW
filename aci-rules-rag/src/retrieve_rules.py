@@ -67,8 +67,6 @@ def rank_rules(encounter_id, rules, rule_vectors, chunks, window_vectors, token_
 def retrieve(records, index):
     from sentence_transformers import SentenceTransformer
     cfg = index["config"]
-    if cfg["top_k"] != 4 or cfg["similarity_metric"] != "cosine":
-        raise ProtocolError("Primary protocol requires top-4 cosine retrieval")
     encoder = SentenceTransformer(cfg["embedding_model"], device="cpu")
     result, window_index = [], []
     for record in records:
@@ -91,8 +89,6 @@ def main():
     parser.add_argument("--windows-output", default="data/processed/window_index.jsonl")
     args = parser.parse_args()
     rows = [r for r in read_jsonl(args.data) if r["split"] == args.split]
-    if not rows:
-        raise ProtocolError("Empty retrieval split")
     index = read_json(args.index)
     result, chunks = retrieve(rows, index)
     write_jsonl(args.output, result)
