@@ -4,7 +4,7 @@ import time
 import numpy as np
 
 from .build_index import unit_vectors
-from .common import ProtocolError, fingerprint, read_json, read_jsonl, write_json, write_jsonl
+from .common import ProtocolError, read_json, read_jsonl, write_json, write_jsonl
 
 
 def windows(text, tokenizer, size=128, overlap=32):
@@ -69,7 +69,7 @@ def retrieve(records, index):
     cfg = index["config"]
     if cfg["top_k"] != 4 or cfg["similarity_metric"] != "cosine":
         raise ProtocolError("Primary protocol requires top-4 cosine retrieval")
-    encoder = SentenceTransformer(cfg["embedding_model"], revision=cfg["embedding_model_revision"], device="cpu")
+    encoder = SentenceTransformer(cfg["embedding_model"], device="cpu")
     result, window_index = [], []
     for record in records:
         started = time.perf_counter()
@@ -97,11 +97,9 @@ def main():
     result, chunks = retrieve(rows, index)
     write_jsonl(args.output, result)
     write_jsonl(args.windows_output, chunks)
-    write_json(args.output + ".manifest.json", {"records_fingerprint": fingerprint(rows),
-               "retrieval_fingerprint": fingerprint(result), "rules_sha256": index["rules_sha256"],
-               "retrieval_config": index["config"], "index_fingerprint": fingerprint(index),
-               "generator_tokenizer": index["generator_tokenizer"],
-               "generator_revision": index["generator_revision"]})
+    write_json(args.output + ".manifest.json", {
+        "split": args.split, "consultations": len(rows), "rows": len(result),
+        "retrieval_config": index["config"], "generator_tokenizer": index["generator_tokenizer"]})
 
 
 if __name__ == "__main__":

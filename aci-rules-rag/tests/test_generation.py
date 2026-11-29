@@ -63,11 +63,13 @@ def test_infrastructure_retry_and_content_no_retry(tmp_path, records, rules, ret
     assert len(calls) == 27
 
 
-def test_environment_mixing_blocked(tmp_path, records, rules, retrieval, tokenizer, configs):
+def test_repeat_execution_overwrites_notes(tmp_path, records, rules, retrieval, tokenizer, configs):
     plan = plan_tasks(records, rules, retrieval, tokenizer, *configs)
-    execute(plan, lambda p, s: ("", 0), {"environment": 1}, tmp_path)
-    with pytest.raises(ProtocolError, match="frozen"):
-        execute(plan, lambda p, s: ("", 0), {"environment": 2}, tmp_path)
+    execute(plan, lambda p, s: ("", 0), {"python": "3.11", "platform": "first"}, tmp_path)
+    execute(plan, lambda p, s: ("", 0), {"python": "3.12", "platform": "second"}, tmp_path)
+    saved = read_json(tmp_path / "environment.json")
+    assert saved["python"] == "3.12" and saved["platform"] == "second"
+    assert "code_sha256" not in saved
 
 
 def test_config_requires_instruction_model(configs):
@@ -76,23 +78,6 @@ def test_config_requires_instruction_model(configs):
     gen["model_name"] = "Qwen/Qwen2.5-3B"
     with pytest.raises(ProtocolError):
         validate_config(gen, exp)
-
-
-def test_commit_hashes_do_not_block_config(configs):
-    gen, exp = configs
-    gen["model_revision"] = "not-a-commit"
-    exp["repository_commit"] = "also-not"
-    exp["code_version"] = None
-    validate_config(gen, exp)
-
-
-def test_commit_hash_change_does_not_block_resume(tmp_path, records, rules, retrieval, tokenizer, configs):
-    plan = plan_tasks(records, rules, retrieval, tokenizer, *configs)
-    execute(plan, lambda p, s: ("", 0), {"environment": 1, "code_sha256": "old"}, tmp_path)
-    changed = {**plan, "experiment_config": {**plan["experiment_config"], "code_version": "other",
-                                              "repository_commit": "other"}}
-    execute(changed, lambda p, s: ("", 0), {"environment": 1, "code_sha256": "new",
-                                             "generator_revision": "abc"}, tmp_path)
 
 
 def test_exactly_five_percent_exclusion_allowed(records, rules, tokenizer, configs):

@@ -32,8 +32,7 @@ def configs():
     root = Path(__file__).parents[1]
     gen = config(root / "configs/generator.yaml")
     exp = config(root / "configs/experiment.yaml")
-    gen["model_revision"] = "a" * 40
-    exp.update(run_id="synthetic-test", code_version="synthetic-test")
+    exp["run_id"] = "synthetic-test"
     return gen, exp
 
 

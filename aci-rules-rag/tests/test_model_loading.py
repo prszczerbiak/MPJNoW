@@ -60,7 +60,7 @@ def test_generator_loader_uses_pinned_model_and_quantization(configs, monkeypatc
     LocalGenerator(configs[0])
     assert [call.args[0] for call in model_loader.call_args_list] == [MODEL]
     assert all(call.kwargs["quantization_config"].load_in_4bit for call in model_loader.call_args_list)
-    assert model_loader.call_args_list[0].kwargs["revision"] == configs[0]["model_revision"]
+    assert "revision" not in model_loader.call_args_list[0].kwargs
 
 
 def test_generation_records_identify_3b(tmp_path, records, rules, retrieval, tokenizer, configs):

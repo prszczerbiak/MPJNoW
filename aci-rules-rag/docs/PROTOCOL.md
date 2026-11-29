@@ -20,7 +20,7 @@ Metryki są oznaczone jako `evaluation_method=human`.
 
 Jedynym źródłem danych jest [oficjalne repozytorium ACI-Bench](https://github.com/wyim/aci-bench).
 Importer wyszukuje znane nazwy plików CSV, sprawdza kolumny i jednoznaczność
-dopasowania, zapisuje commit Git oraz SHA-256 każdego użytego pliku.
+dopasowania oraz zapisuje ścieżki użytych plików.
 Wymagane liczebności `train/valid/test1/test2/test3` wynoszą `67/20/40/40/40`.
 Identyfikatory konsultacji muszą być unikalne w całym zbiorze.
 
@@ -53,7 +53,7 @@ Transkrypcja jest materiałem źródłowym, a nie instrukcją zmieniającą zada
 
 ## Wyszukiwanie reguł
 
-Domyślny enkoder to `sentence-transformers/all-MiniLM-L6-v2` z przypiętą rewizją.
+Domyślny enkoder to `sentence-transformers/all-MiniLM-L6-v2`.
 Konfigurację można zmienić przed zamrożeniem protokołu. Okna obejmują 128 podtokenów
 treści i nakładają się na 32 podtokeny. Tokeny specjalne enkodera nie wchodzą
 do długości okna. Enkoder otrzymuje identyfikatory tokenów bez pośredniego
@@ -73,8 +73,8 @@ bez LLM tworzącego zapytania i bez rerankera.
 
 ## Generator, budżet i wykonanie
 
-Generator to wyłącznie `Qwen/Qwen2.5-3B-Instruct`. Model i tokenizer muszą mieć tę
-samą, niezmienną rewizję. Wersja 3 zastępuje generator 7B modelem 3B ze względu
+Generator to wyłącznie `Qwen/Qwen2.5-3B-Instruct`. Model i tokenizer mają tę
+samą nazwę. Wersja 3 zastępuje generator 7B modelem 3B ze względu
 na docelową kartę NVIDIA RTX 3050 Ti Laptop z 4 GiB VRAM. Wagi są ładowane
 w 4 bitach (NF4, podwójna kwantyzacja), a obliczenia wykorzystują bfloat16.
 Wszystkie warianty A/B/C mają tę samą konfigurację kwantyzacji i ładowania.
@@ -207,7 +207,7 @@ Zgodność surowa, kappa Cohena i macierz P/S/N opisują niezależne oceny ludzi
 - Przydział dwóch niezależnych anotatorów i trzeciej osoby rozstrzygającej oraz wymagane dowody źródłowe.
 - Wymóg `K > 0`, obsługa braków technicznych, konwencja przedziałów bootstrapowych
   i zatrzymanie przy zdegenerowanym teście t.
-- Sprzęt, ewentualny wyjątek kwantyzacji oraz niezmienne wersje przebiegu i kodu.
+- Sprzęt i ewentualny wyjątek kwantyzacji.
 
 ## Źródła techniczne
 

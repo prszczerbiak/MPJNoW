@@ -1,27 +1,24 @@
-"""Uzupełnia identyfikator przebiegu i sumy źródeł bez uruchamiania modeli."""
+"""Uzupełnia identyfikator przebiegu bez uruchamiania modeli."""
 import argparse
 from datetime import datetime, timezone
 from pathlib import Path
 import yaml
 
-from .common import ProtocolError, atomic_write, config, digest, fingerprint, read_json
+from .common import ProtocolError, atomic_write, config, read_json
+
+DROPPED = ("code_version", "repository_commit", "rules_sha256", "model_revision", "embedding_model_revision")
 
 
 def initialize(experiment_path, generator_path, data_manifest, rules_path):
     experiment = config(experiment_path)
     generator = config(generator_path)
-    manifest = read_json(data_manifest)
-    if (Path(experiment["output_directory"]) / "frozen_plan.json").exists():
-        raise ProtocolError("Existing frozen run; use a separate configuration and output directory")
-    source_hash = fingerprint({p.name: digest(p.read_bytes()) for p in sorted(Path(__file__).parent.glob("*.py"))})
+    read_json(data_manifest)
+    if not Path(rules_path).is_file():
+        raise ProtocolError("Rules file is missing")
+    for cfg in (experiment, generator):
+        for key in DROPPED:
+            cfg.pop(key, None)
     experiment["run_id"] = experiment.get("run_id") or datetime.now(timezone.utc).strftime("aci-%Y%m%dT%H%M%SZ")
-    experiment["code_version"] = "sha256:" + source_hash
-    experiment["repository_commit"] = manifest["repository_commit"]
-    experiment["rules_sha256"] = digest(Path(rules_path).read_bytes())
-    from huggingface_hub import HfApi
-    api = HfApi()
-    if generator["model_revision"] is None:
-        generator["model_revision"] = api.model_info(generator["model_name"]).sha
     for path, cfg in ((experiment_path, experiment), (generator_path, generator)):
         atomic_write(path, yaml.safe_dump(cfg, sort_keys=False))
     return experiment

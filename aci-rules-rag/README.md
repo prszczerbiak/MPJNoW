@@ -92,14 +92,12 @@ Klonowanie wykonuje się tylko raz, do nieistniejącego katalogu docelowego:
 
 ```bash
 git clone https://github.com/wyim/aci-bench.git data/raw/aci-bench
-git -C data/raw/aci-bench checkout b909b2bb9cf1d19de08df15cddde7bd0179665e4
 python -m src.prepare_data
-python scripts/verify_tokenizers.py --resolve-revisions
+python scripts/verify_tokenizers.py
 python -m src.configure_run
 ```
 
-`configure_run` utrwala identyfikator, sumy źródeł i rewizję generatora.
-Nie należy wykonywać go ponownie dla zamrożonego, istniejącego przebiegu.
+`configure_run` uzupełnia identyfikator przebiegu. Można go uruchomić ponownie.
 
 ### 2. Generowanie
 
