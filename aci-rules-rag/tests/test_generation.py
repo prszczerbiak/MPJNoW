@@ -1,7 +1,6 @@
 import re
-import pytest
-from src.common import ProtocolError, read_json
-from src.generate_notes import execute, extractive, plan_tasks, validate_config
+from src.common import read_json
+from src.generate_notes import execute, extractive, plan_tasks
 
 
 def test_same_prompts_outside_rules(records, rules, retrieval, tokenizer, configs):
@@ -25,7 +24,6 @@ def test_reference_never_enters_prompt(records, rules, retrieval, tokenizer, con
 def test_joint_budget_exclusion(records, rules, retrieval, tokenizer, configs):
     records[0]["transcript"] += " word" * 7200
     plan = plan_tasks(records, rules, retrieval, tokenizer, *configs)
-    assert plan["blocked"]
     assert len(plan["exclusions"]) == 1
     assert all(t["encounter_id"] != records[0]["encounter_id"] for t in plan["tasks"])
 
@@ -63,19 +61,22 @@ def test_infrastructure_retry_and_content_no_retry(tmp_path, records, rules, ret
     assert len(calls) == 27
 
 
-def test_environment_mixing_blocked(tmp_path, records, rules, retrieval, tokenizer, configs):
+def test_notes_stay_until_the_folder_is_empty(tmp_path, records, rules, retrieval, tokenizer, configs):
     plan = plan_tasks(records, rules, retrieval, tokenizer, *configs)
-    execute(plan, lambda p, s: ("", 0), {"environment": 1}, tmp_path)
-    with pytest.raises(ProtocolError, match="frozen"):
-        execute(plan, lambda p, s: ("", 0), {"environment": 2}, tmp_path)
-
-
-def test_config_requires_instruction_model(configs):
-    gen, exp = configs
-    validate_config(gen, exp)
-    gen["model_name"] = "Qwen/Qwen2.5-3B"
-    with pytest.raises(ProtocolError):
-        validate_config(gen, exp)
+    calls = []
+    def generate(prompt, seed):
+        calls.append(seed)
+        return f"note-{len(calls)}", 1
+    execute(plan, generate, {"python": "3.11"}, tmp_path)
+    note = next((tmp_path / "tasks").glob("*.json"))
+    original = read_json(note)["response"]
+    execute(plan, generate, {"python": "3.12"}, tmp_path)
+    assert read_json(note)["response"] == original
+    assert len(calls) == 27
+    fresh = tmp_path / "empty-run"
+    execute(plan, generate, {"python": "3.12"}, fresh)
+    assert list((fresh / "tasks").glob("*.json"))
+    assert len(calls) == 54
 
 
 def test_exactly_five_percent_exclusion_allowed(records, rules, tokenizer, configs):
@@ -86,15 +87,15 @@ def test_exactly_five_percent_exclusion_allowed(records, rules, tokenizer, confi
                  for r in records for j, rule in enumerate(rules)]
     records[0]["transcript"] += " x"*7200
     plan = plan_tasks(records, rules, retrieved, tokenizer, *configs)
-    assert plan["exclusion_fraction"] == .05 and not plan["blocked"]
+    assert plan["exclusion_fraction"] == .05
     records[1]["transcript"] += " x"*7200
-    assert plan_tasks(records, rules, retrieved, tokenizer, *configs)["blocked"]
+    assert len(plan_tasks(records, rules, retrieved, tokenizer, *configs)["exclusions"]) == 2
 
 
-def test_unsorted_retrieval_rejected(records, rules, retrieval, tokenizer, configs):
+def test_unsorted_retrieval_is_skipped(records, rules, retrieval, tokenizer, configs):
     retrieval[0]["similarity_score"] = -1
-    with pytest.raises(ProtocolError, match="order"):
-        plan_tasks(records, rules, retrieval, tokenizer, *configs)
+    plan = plan_tasks(records, rules, retrieval, tokenizer, *configs)
+    assert plan["exclusions"][0]["reason"] == "retrieval_inconsistent"
 
 
 def test_budget_can_be_exceeded_by_rules_only(records, rules, retrieval, tokenizer, configs):

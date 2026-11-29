@@ -66,9 +66,3 @@ def immutable_json(path, value):
             raise ProtocolError(f"Refusing to replace frozen artifact: {path}")
     else:
         write_json(path, value)
-
-
-def require_revision(value):
-    import re
-    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{40}", value):
-        raise ProtocolError("An immutable 40-character commit revision is required")

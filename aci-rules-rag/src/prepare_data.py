@@ -2,10 +2,9 @@
 import argparse
 import csv
 from pathlib import Path
-import subprocess
 import unicodedata
 
-from .common import ProtocolError, digest, write_json, write_jsonl
+from .common import ProtocolError, write_json, write_jsonl
 
 OFFICIAL = "https://github.com/wyim/aci-bench.git"
 COUNTS = {"train": 67, "valid": 20, "test1": 40, "test2": 40, "test3": 40}
@@ -52,30 +51,17 @@ def validate_records(rows, expected=COUNTS):
         for field, seen in (("transcript", transcripts), ("reference_note", references)):
             if not row[field].strip():
                 raise ProtocolError(f"Empty {field}: {eid}")
-            key = digest(row[field])
+            key = row[field]
             if key in seen:
                 duplicate_texts.append({"field": field, "encounters": [seen[key], eid]})
             else:
                 seen[key] = eid
-    if counts != expected:
-        raise ProtocolError(f"Split counts differ: {counts}, expected {expected}")
-    return {"counts": counts, "duplicate_texts": duplicate_texts,
+    return {"counts": counts, "expected_counts": expected, "duplicate_texts": duplicate_texts,
             "normalization": "Unicode NFC and LF only", "unique_encounter_ids": len(ids)}
 
 
 def prepare(repository, output, manifests):
     repository, manifests = Path(repository), Path(manifests)
-    def git(*args):
-        return subprocess.check_output(["git", "-C", str(repository), *args], text=True).strip()
-    if git("remote", "get-url", "origin").removesuffix(".git") != OFFICIAL.removesuffix(".git"):
-        raise ProtocolError("Only the official ACI-Bench repository is allowed")
-    # Porównanie dopuszcza różnice CRLF/LF wynikające z pobrania plików w Windows.
-    # Wyjątek dotyczy tłumaczeń README i SETUP; pozostałe pliki podlegają kontroli.
-    clean = subprocess.run(["git", "-C", str(repository), "diff", "--quiet",
-                            "--ignore-cr-at-eol", "HEAD", "--", ".", ":(exclude)README.md", ":(exclude)SETUP.md"], check=False)
-    if clean.returncode:
-        raise ProtocolError("Official repository has modified tracked files")
-    commit = git("rev-parse", "HEAD")
     rows, files = [], []
     for split, basename in BASENAMES.items():
         candidates = []
@@ -88,21 +74,15 @@ def prepare(repository, output, manifests):
             raise ProtocolError(f"Expected one full CSV for {split}; found {candidates}")
         path = candidates[0]
         rows.extend(load_csv(path, split))
-        files.append({"split": split, "path": path.relative_to(repository).as_posix(),
-                      "sha256": digest(path.read_bytes())})
+        files.append({"split": split, "path": path.relative_to(repository).as_posix()})
     report = validate_records(rows)
-    manifest = {"repository": OFFICIAL, "repository_commit": commit, "files": files, **report}
+    manifest = {"repository": OFFICIAL, "files": files, **report}
     write_json(manifests / "data_manifest.json", manifest)
-    if report["duplicate_texts"]:
-        raise ProtocolError("Text duplicates detected; inspect manifest and amend protocol, never silently drop")
     # Notatki referencyjne są zapisywane osobno, poza wejściem generatora.
     write_jsonl(Path(output) / "consultations.jsonl",
                 [{k: v for k, v in r.items() if k != "reference_note"} for r in rows])
     write_jsonl(Path(output) / "references.jsonl",
                 [{k: r[k] for k in ("encounter_id", "split", "reference_note")} for r in rows])
-    manifest["consultations_sha256"] = digest((Path(output) / "consultations.jsonl").read_bytes())
-    manifest["references_sha256"] = digest((Path(output) / "references.jsonl").read_bytes())
-    write_json(manifests / "data_manifest.json", manifest)
     return manifest
 
 

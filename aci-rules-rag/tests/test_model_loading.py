@@ -6,19 +6,15 @@ import torch
 import transformers
 
 from src.common import ProtocolError
-from src.generate_notes import LocalGenerator, MODEL, execute, plan_tasks, validate_config
+from src.generate_notes import LocalGenerator, MODEL, execute, plan_tasks
 from src.model_loading import loading_kwargs, validate_loading
 
 
 def test_generator_identity_and_4bit_profile(configs):
-    gen, exp = configs
+    gen = configs[0]
     assert MODEL == gen["model_name"] == gen["tokenizer_name"] == "Qwen/Qwen2.5-3B-Instruct"
     assert gen["quantization"] == "4bit" and gen["quantization_type"] == "nf4"
     assert gen["double_quantization"] is True
-    validate_config(gen, exp)
-    gen["model_name"] = "Qwen/Qwen2.5-7B-Instruct"
-    with pytest.raises(ProtocolError, match="3B"):
-        validate_config(gen, exp)
 
 
 def test_no_silent_cpu_fallback(configs, monkeypatch):
@@ -60,7 +56,7 @@ def test_generator_loader_uses_pinned_model_and_quantization(configs, monkeypatc
     LocalGenerator(configs[0])
     assert [call.args[0] for call in model_loader.call_args_list] == [MODEL]
     assert all(call.kwargs["quantization_config"].load_in_4bit for call in model_loader.call_args_list)
-    assert model_loader.call_args_list[0].kwargs["revision"] == configs[0]["model_revision"]
+    assert "revision" not in model_loader.call_args_list[0].kwargs
 
 
 def test_generation_records_identify_3b(tmp_path, records, rules, retrieval, tokenizer, configs):

@@ -92,14 +92,12 @@ Klonowanie wykonuje się tylko raz, do nieistniejącego katalogu docelowego:
 
 ```bash
 git clone https://github.com/wyim/aci-bench.git data/raw/aci-bench
-git -C data/raw/aci-bench checkout b909b2bb9cf1d19de08df15cddde7bd0179665e4
 python -m src.prepare_data
-python scripts/verify_tokenizers.py --resolve-revisions
+python scripts/verify_tokenizers.py
 python -m src.configure_run
 ```
 
-`configure_run` utrwala identyfikator, sumy źródeł i rewizję generatora.
-Nie należy wykonywać go ponownie dla zamrożonego, istniejącego przebiegu.
+`configure_run` uzupełnia identyfikator przebiegu. Można go uruchomić ponownie.
 
 ### 2. Generowanie
 
@@ -111,9 +109,9 @@ python -m src.generate_notes benchmark --execute
 python -m src.generate_notes run --execute
 ```
 
-Plan sprawdza wszystkie budżety; pomiar weryfikuje czas i pamięć najdłuższych
-promptów. Wykluczenia dotyczą wspólnie wszystkich wariantów, a ponad 5%
-wykluczeń blokuje przebieg. Ukończone zadania nie są powtarzane przy wznowieniu.
+Plan sprawdza budżety i zapisuje wykluczenia, ale ich liczba nie zatrzymuje przebiegu.
+Pomiar weryfikuje czas i pamięć najdłuższych promptów. Notatki w `outputs/tasks`
+nie są nadpisywane, dopóki ten katalog nie jest pusty.
 
 **Jeżeli istnieje już kompletny plik `outputs/generations.jsonl`, przejdź do
 anotacji.** Zmiana procedury oceny nie wymaga ponownego generowania notatek.

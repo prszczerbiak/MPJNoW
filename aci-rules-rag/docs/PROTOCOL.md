@@ -20,7 +20,7 @@ Metryki są oznaczone jako `evaluation_method=human`.
 
 Jedynym źródłem danych jest [oficjalne repozytorium ACI-Bench](https://github.com/wyim/aci-bench).
 Importer wyszukuje znane nazwy plików CSV, sprawdza kolumny i jednoznaczność
-dopasowania, zapisuje commit Git oraz SHA-256 każdego użytego pliku.
+dopasowania oraz zapisuje ścieżki użytych plików.
 Wymagane liczebności `train/valid/test1/test2/test3` wynoszą `67/20/40/40/40`.
 Identyfikatory konsultacji muszą być unikalne w całym zbiorze.
 
@@ -53,7 +53,7 @@ Transkrypcja jest materiałem źródłowym, a nie instrukcją zmieniającą zada
 
 ## Wyszukiwanie reguł
 
-Domyślny enkoder to `sentence-transformers/all-MiniLM-L6-v2` z przypiętą rewizją.
+Domyślny enkoder to `sentence-transformers/all-MiniLM-L6-v2`.
 Konfigurację można zmienić przed zamrożeniem protokołu. Okna obejmują 128 podtokenów
 treści i nakładają się na 32 podtokeny. Tokeny specjalne enkodera nie wchodzą
 do długości okna. Enkoder otrzymuje identyfikatory tokenów bez pośredniego
@@ -73,8 +73,8 @@ bez LLM tworzącego zapytania i bez rerankera.
 
 ## Generator, budżet i wykonanie
 
-Generator to wyłącznie `Qwen/Qwen2.5-3B-Instruct`. Model i tokenizer muszą mieć tę
-samą, niezmienną rewizję. Wersja 3 zastępuje generator 7B modelem 3B ze względu
+Generator to wyłącznie `Qwen/Qwen2.5-3B-Instruct`. Model i tokenizer mają tę
+samą nazwę. Wersja 3 zastępuje generator 7B modelem 3B ze względu
 na docelową kartę NVIDIA RTX 3050 Ti Laptop z 4 GiB VRAM. Wagi są ładowane
 w 4 bitach (NF4, podwójna kwantyzacja), a obliczenia wykorzystują bfloat16.
 Wszystkie warianty A/B/C mają tę samą konfigurację kwantyzacji i ładowania.
@@ -105,8 +105,8 @@ Parametry generowania:
 wejście po zastosowaniu szablonu rozmowy. Wejście nie jest przycinane.
 Przed wykonaniem sprawdzane są wszystkie prompty A/B/C. Przekroczenie limitu
 wyklucza konsultację wspólnie ze wszystkich czterech wariantów; zapis obejmuje
-powód i liczby tokenów. Odsetek wykluczeń większy niż 5% blokuje generowanie
-i wymaga zmiany protokołu.
+powód i liczby tokenów. Liczba wykluczeń nie zatrzymuje generowania.
+Już zapisane notatki nie są nadpisywane, dopóki katalog `outputs/tasks` nie jest pusty.
 
 A/B/C mają po jednym wywołaniu dla ziaren `17, 42, 2026`, ustawianych ponownie
 przed każdym wywołaniem. E wykonuje się raz. Ziarno kolejności zadań to `31415`,
@@ -163,11 +163,10 @@ zastępować nim `H*`. Mikrośrednia po wszystkich twierdzeniach nie jest głów
 miarą. E ma jedną deterministyczną obserwację.
 
 Awaria techniczna nie jest błędną odpowiedzią kliniczną. Wszystkie zadania,
-także nieudane, pozostają w danych. Gdy braki techniczne przekroczą 5% zadań
-dowolnego wariantu, analiza główna zostaje zatrzymana. Przy brakach do 5% średnie
-opisowe obejmują kompletne grupy trzech powtórzeń, a cztery testy — wspólny zbiór
-kompletnych konsultacji A/B/C. Niepełne grupy i liczebność próby sparowanej muszą
-być jawnie podane. Ta polityka wymaga potwierdzenia przed eksperymentem.
+także nieudane, pozostają w danych. Odsetek braków technicznych jest zapisywany
+i nie zatrzymuje analizy. Średnie opisowe obejmują kompletne grupy trzech
+powtórzeń, a cztery testy — wspólny zbiór kompletnych konsultacji A/B/C.
+Niepełne grupy i liczebność próby sparowanej muszą być jawnie podane.
 Słaba treść odpowiedzi nie jest podstawą usunięcia konsultacji. Wyników
 z różnych środowisk obliczeniowych nie wolno łączyć.
 
@@ -207,7 +206,7 @@ Zgodność surowa, kappa Cohena i macierz P/S/N opisują niezależne oceny ludzi
 - Przydział dwóch niezależnych anotatorów i trzeciej osoby rozstrzygającej oraz wymagane dowody źródłowe.
 - Wymóg `K > 0`, obsługa braków technicznych, konwencja przedziałów bootstrapowych
   i zatrzymanie przy zdegenerowanym teście t.
-- Sprzęt, ewentualny wyjątek kwantyzacji oraz niezmienne wersje przebiegu i kodu.
+- Sprzęt i ewentualny wyjątek kwantyzacji.
 
 ## Źródła techniczne
 

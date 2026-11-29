@@ -16,10 +16,10 @@ i urządzenia dla generatora. Brak CUDA zatrzymuje inferencję przed pobraniem w
 
 | Moduł | Odpowiedzialność |
 |---|---|
-| `configure_run.py` | Automatyczne uzupełnianie identyfikatora przebiegu, rewizji i sum źródeł |
-| `common.py` | Atomowy zapis UTF-8, SHA-256, deterministyczne sumy JSON i ochrona zatwierdzonych plików |
-| `prepare_data.py` | Wyszukiwanie CSV, kontrola schematu i integralności źródeł, podziałów, identyfikatorów i duplikatów; oddzielenie referencji |
-| `build_index.py` | Walidacja 60 reguł, limity tokenizerów, rewizja enkodera, zapis wektorów i metadanych |
+| `configure_run.py` | Automatyczne uzupełnianie identyfikatora przebiegu |
+| `common.py` | Atomowy zapis UTF-8 i ochrona zatwierdzonych plików anotacji |
+| `prepare_data.py` | Wyszukiwanie CSV, kontrola schematu, podziałów, identyfikatorów i duplikatów; oddzielenie referencji |
+| `build_index.py` | Walidacja 60 reguł, limity tokenizerów, zapis wektorów i metadanych |
 | `retrieve_rules.py` | Okna podtokenów, podobieństwa znormalizowanych wektorów, ranking wszystkich reguł i indeks okien |
 | `generate_notes.py` | Wariant E, wspólne prompty, wykluczenia, losowanie kolejności, środowisko, pomiar wydajności i wznawianie generowania |
 | `prepare_annotation.py` | Pakiety do tworzenia faktów i udostępnianie zaślepionych notatek po zamrożeniu list |
@@ -31,20 +31,16 @@ i urządzenia dla generatora. Brak CUDA zatrzymuje inferencję przed pobraniem w
 
 `data/raw/aci-bench` jest kopią oficjalnego repozytorium. Dane kliniczne nie są
 przepisywane. Importer znajduje pełne pliki CSV po nazwie i schemacie, bez
-założenia ich położenia w katalogach. Porównanie z `HEAD` dopuszcza różnice
-końców linii CRLF/LF. Lokalne tłumaczenia głównych plików `README.md` i `SETUP.md`
-są wyłączone z tej kontroli; pozostałe śledzone pliki nadal jej podlegają.
-
-SHA-256 dotyczy rzeczywistych bajtów użytego źródła. Manifest zawiera również
-sumy obu plików przetworzonych. Błędy UTF-8, NUL, znaki zastępcze, puste wymagane
-pola, powtórzone identyfikatory i niezgodne liczebności podziałów przerywają import.
+założenia ich położenia w katalogach. Manifest danych zapisuje repozytorium,
+ścieżki plików, liczebności i wykryte duplikaty. Błędy UTF-8, NUL, znaki zastępcze,
+puste wymagane pola, powtórzone identyfikatory i niezgodne liczebności podziałów
+przerywają import.
 
 `consultations.jsonl` zawiera `encounter_id`, `split`, `source_type` i `transcript`.
 `references.jsonl` nie jest odczytywany podczas budowania promptów.
 
 `rule_index.json` przechowuje uporządkowane reguły, wektory jednostkowe, rzeczywiste
-długości w tokenach, sumę źródła i metadane przypiętych rewizji enkodera oraz
-tokenizera. `window_index.jsonl` zawiera identyfikatory konsultacji i okna,
+długości w tokenach i nazwę tokenizera generatora. `window_index.jsonl` zawiera identyfikatory konsultacji i okna,
 dokładne identyfikatory tokenów, tekst źródłowy, granice okna w tokenach i wektor.
 
 `retrieval.jsonl` obejmuje wszystkie 60 par konsultacja–reguła, z polami:
@@ -56,19 +52,18 @@ Towarzyszący manifest wiąże wynik z rekordami wejściowymi, regułami i indek
 Budżet jest sprawdzany tokenizerem generatora z `add_special_tokens=False`
 po zastosowaniu szablonu rozmowy. Wejście nie jest przycinane. Plan zawiera
 manifesty danych, wyszukiwania i konfiguracji. `exclusions.json` przechowuje
-wspólne wykluczenia i ich odsetek. Zatwierdzonych plików nie można nadpisać
-inną treścią.
+wspólne wykluczenia i ich odsetek. Kolejny przebieg może zapisać plan od nowa.
 
 `generations.jsonl` obejmuje każde zaplanowane zadanie, także awarie techniczne:
 
 ```text
-run_id, encounter_id, split, source_type, variant, seed, model, model_revision,
-prompt_hash, retrieved_rules, retrieval_scores, prompt, response, input_tokens,
-output_tokens, generation_time_s, status, code_version,
+run_id, encounter_id, split, source_type, variant, seed, model,
+retrieved_rules, retrieval_scores, prompt, response, input_tokens,
+output_tokens, generation_time_s, status,
 task_id, execution_position, environment_id, attempt_count (A/B/C)
 ```
 
-Wariant E ma `seed=null`, `model=extractive`, `model_revision=null`, pusty prompt,
+Wariant E ma `seed=null`, `model=extractive`, pusty prompt,
 zero tokenów wejściowych, zmierzoną liczbę tokenów wyjściowych i metadane ekstrakcji.
 Dla A/B/C długość wyjścia obejmuje wygenerowane identyfikatory tokenów, w tym EOS,
 jeśli wystąpił. Czas E wynosi zero, ponieważ nie wywołuje on modelu; ekstrakcja
@@ -89,10 +84,9 @@ pustej odpowiedzi lub długości trafiają do `outputs/logs/content/` i nie powo
 ponowienia. Wznowienie korzysta z `outputs/tasks/`, a zbiorczy JSONL jest
 odtwarzany z tych zapisów.
 
-Plan i środowisko są utrwalane przed wykonaniem zadań. Identyfikator środowiska
-uwzględnia biblioteki, Pythona, CUDA, właściwości GPU, konfigurację ładowania
-i SHA-256 modułów implementacji. Zmiana kodu — również komentarzy — lub
-środowiska wymaga nowego katalogu przebiegu.
+Plan i środowisko są zapisywane przed wykonaniem zadań i mogą zostać nadpisane
+przy kolejnym uruchomieniu. Manifest środowiska notuje biblioteki, Pythona, CUDA,
+właściwości GPU i konfigurację ładowania.
 
 Zapis korzysta z pliku tymczasowego w tym samym katalogu, `flush/fsync`
 i atomowego `os.replace`. Wyniki JSONL/CSV są deterministyczne albo można je
@@ -117,11 +111,10 @@ odwoływać się do co najmniej jednego potwierdzonego twierdzenia. Program nie
 sprawdza, czy anotatorzy znaleźli wszystkie twierdzenia ani czy ich ocena
 kliniczna jest poprawna.
 
-Metryki są powiązane z dokładną wersją udostępnionych odpowiedzi i list faktów.
 Awarie pozostają rekordami bez ocen klinicznych. Agregacja wymaga wszystkich
 zaplanowanych zadań i właściwych zestawów ziaren. Odrzuca duplikaty, nieznane
-statusy, mieszanie środowisk lub przebiegów, dane spoza `test1`, nieprawidłowe
-wartości metryk oraz ponad 5% awarii w dowolnym wariancie.
+statusy, mieszanie środowisk lub przebiegów, dane spoza `test1` i nieprawidłowe
+wartości metryk. Odsetek awarii jest raportowany i nie zatrzymuje analizy.
 
 Najpierw uśredniane są kompletne grupy powtórzeń. Cztery testy obejmują wspólne
 kompletne konsultacje A/B/C. Niepełne grupy pozostają w raporcie braków.
@@ -163,11 +156,9 @@ Repozytorium nie zawiera wag modeli ani wygenerowanych wyników eksperymentu.
 ## Przygotowanie eksperymentu
 
 Potwierdź decyzje z `PROTOCOL.md`, przypisz dwóch anotatorów i trzecią osobę rozstrzygającą, przejrzyj
-reguły, uruchom `python -m src.configure_run`, wybierz nowy katalog wyników
-oraz utrwal konfigurację i sumy źródeł.
+reguły i uruchom `python -m src.configure_run`.
 
-Rewizje modeli można ustalić narzędziem walidacji tokenizerów. Po zamrożeniu nie
-należy ich zmieniać. Zamroź ręcznie uzgodnione listy faktów przed oceną notatek.
+Długości reguł sprawdza narzędzie walidacji tokenizerów. Zamroź ręcznie uzgodnione listy faktów przed oceną notatek.
 Sprawdź GPU, CUDA, typ obliczeń i sposób ładowania, wykonaj pomiar na najdłuższych
 promptach i przejrzyj raport czasu oraz pamięci przed `run --execute`.
 Tych wywołań generatora nie wykonano podczas przygotowania repozytorium.

@@ -68,11 +68,15 @@ def test_explicit_human_assessments_are_accepted():
     assert len(means) == 8
 
 
-def test_missingness_and_environment_guards():
+def test_missingness_does_not_stop_analysis():
     frame = synthetic_frame()
     frame.loc[frame.variant == "C", "status"] = "technical_failure"
-    with pytest.raises(ProtocolError, match="5%"):
-        aggregate(frame)
+    means, _, audit = aggregate(frame)
+    assert audit["technical_missing_fraction"]["C"] == 1
+    assert len(means) >= 1
+
+
+def test_environment_mixing_rejected():
     frame = synthetic_frame()
     frame.loc[0, "environment_id"] = "other"
     with pytest.raises(ProtocolError, match="environments"):

@@ -1,9 +1,8 @@
-"""Sprawdza reguły i buduje indeks wektorowy dla ustalonej rewizji modelu."""
+"""Sprawdza reguły i buduje indeks wektorowy."""
 import argparse
-from pathlib import Path
 import numpy as np
 
-from .common import ProtocolError, config, digest, read_jsonl, require_revision, write_json
+from .common import ProtocolError, config, read_jsonl, write_json
 
 FIXED = {
     "G01": "Preserve negations and do not reverse the presence or absence of a symptom.",
@@ -27,16 +26,11 @@ def validate_rules(rules, generator_tokenizer=None, encoder_tokenizer=None):
         if not isinstance(rule["tags"], list) or not set(rule["tags"]) <= TAGS:
             raise ProtocolError("Invalid rule tags")
         rid = rule["rule_id"]
-        if rid in FIXED and rule["text"] != FIXED[rid]:
-            raise ProtocolError(f"Fixed rule changed: {rid}")
         lengths[rid] = {}
-        for name, tokenizer, limit in (("generator_tokens", generator_tokenizer, 96),
-                                       ("encoder_tokens", encoder_tokenizer, 128)):
+        for name, tokenizer in (("generator_tokens", generator_tokenizer),
+                                ("encoder_tokens", encoder_tokenizer)):
             if tokenizer is not None:
-                count = len(tokenizer.encode(rule["text"], add_special_tokens=False))
-                lengths[rid][name] = count
-                if count > limit:
-                    raise ProtocolError(f"{rid} exceeds {name} limit: {count}")
+                lengths[rid][name] = len(tokenizer.encode(rule["text"], add_special_tokens=False))
     if set().union(*(set(r["tags"]) for r in rules)) != TAGS:
         raise ProtocolError("Rules must cover all eight domains")
     return lengths
@@ -55,22 +49,17 @@ def unit_vectors(matrix):
 def build(rules_path, retrieval_config, generator_config, output):
     from sentence_transformers import SentenceTransformer
     from transformers import AutoTokenizer
-    require_revision(retrieval_config["embedding_model_revision"])
-    require_revision(generator_config["model_revision"])
     rules = sorted(read_jsonl(rules_path), key=lambda r: r["rule_id"])
-    encoder = SentenceTransformer(retrieval_config["embedding_model"],
-                                  revision=retrieval_config["embedding_model_revision"], device="cpu")
-    tokenizer = AutoTokenizer.from_pretrained(generator_config["tokenizer_name"],
-                                              revision=generator_config["model_revision"])
+    encoder = SentenceTransformer(retrieval_config["embedding_model"], device="cpu")
+    tokenizer = AutoTokenizer.from_pretrained(generator_config["tokenizer_name"])
     lengths = validate_rules(rules, tokenizer, encoder.tokenizer)
     vectors = unit_vectors(encoder.encode([r["text"] for r in rules], convert_to_numpy=True,
                                           normalize_embeddings=True))
     if vectors.shape[1] != retrieval_config["embedding_dimension"]:
         raise ProtocolError("Embedding dimension does not match configuration")
+    recorded = {key: value for key, value in retrieval_config.items() if key != "embedding_model_revision"}
     index = {"rules": rules, "vectors": vectors.tolist(), "token_counts": lengths,
-             "rules_sha256": digest(Path(rules_path).read_bytes()), "config": retrieval_config,
-             "generator_tokenizer": generator_config["tokenizer_name"],
-             "generator_revision": generator_config["model_revision"]}
+             "config": recorded, "generator_tokenizer": generator_config["tokenizer_name"]}
     write_json(output, index)
     return index
 

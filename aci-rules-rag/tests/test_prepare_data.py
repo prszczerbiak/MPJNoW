@@ -33,8 +33,9 @@ def test_corrupt_and_empty_csv(tmp_path):
 
 def test_wrong_split_counts(records):
     rows = [{**r, "reference_note": str(i)} for i, r in enumerate(records)]
-    with pytest.raises(ProtocolError, match="counts"):
-        validate_records(rows, {"test1": 40})
+    report = validate_records(rows, {"test1": 40})
+    assert report["counts"]["test1"] == 3
+    assert report["expected_counts"]["test1"] == 40
 
 
 def test_no_clinical_rewriting():

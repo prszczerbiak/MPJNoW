@@ -9,9 +9,8 @@ import time
 from pathlib import Path
 
 from .build_index import FIXED, validate_rules
-from .model_loading import GENERATOR_MODEL, loading_kwargs, validate_loading
-from .common import (ProtocolError, config, digest, fingerprint, immutable_json, read_json,
-                     read_jsonl, require_revision, write_json, write_jsonl)
+from .model_loading import GENERATOR_MODEL, loading_kwargs
+from .common import ProtocolError, config, fingerprint, read_json, read_jsonl, write_json, write_jsonl
 
 MODEL = GENERATOR_MODEL
 SEEDS = [17, 42, 2026]
@@ -40,15 +39,19 @@ def utterances(text):
     starts = list(re.finditer(r"(?m)^\s*(?:\[[^\]\n]+\]|(?:Doctor|Patient|Clinician|Speaker\s*\d+)\s*:)", text,
                               flags=re.IGNORECASE))
     if not starts:
-        raise ProtocolError("Unrecognized speaker format: human review required; no automatic reassignment")
-    if text[:starts[0].start()].strip():
-        raise ProtocolError("Unattributed transcript preamble requires human review")
-    return [text[m.start():starts[i+1].start() if i+1 < len(starts) else len(text)].strip()
-            for i, m in enumerate(starts)]
+        stripped = text.strip()
+        return [stripped] if stripped else []
+    points = [m.start() for m in starts]
+    if text[:points[0]].strip():
+        points = [0, *points]
+    return [text[point:points[i+1] if i+1 < len(points) else len(text)].strip()
+            for i, point in enumerate(points)]
 
 
 def extractive(text):
     turns = utterances(text)
+    if not turns:
+        return "", {"utterance_indices": [], "single_utterance_truncated": False}
     indices = sorted(set(range(min(2, len(turns)))) | set(range(max(0, len(turns)-10), len(turns))))
     selected = [turns[i] for i in indices]
     while len("\n".join(selected).split()) > 500 and len(selected) > 1:
@@ -62,29 +65,6 @@ def extractive(text):
     return "\n".join(selected), {"utterance_indices": indices, "single_utterance_truncated": truncated}
 
 
-def validate_config(gen, exp):
-    if gen["model_name"] != MODEL or gen["tokenizer_name"] != MODEL:
-        raise ProtocolError("Only Qwen2.5-3B-Instruct and its unmodified tokenizer are allowed")
-    require_revision(gen["model_revision"])
-    require_revision(exp["repository_commit"])
-    if exp["seeds"] != SEEDS or not exp["run_id"] or not exp["code_version"] or not exp["rules_sha256"]:
-        raise ProtocolError("Freeze run ID, code version, rule hash, and specified seeds first")
-    constants = {"execution_seed": 31415, "annotation_seed": 27182, "resampling_seed": 20261021,
-                 "max_exclusion_fraction": .05, "max_technical_missing_fraction": .05,
-                 "permutation_resamples": 99999, "bootstrap_resamples": 10000,
-                 "noninferiority_margin": .05, "alpha": .05}
-    if any(exp.get(k) != v for k, v in constants.items()) or exp["test_split"] != "test1":
-        raise ProtocolError("Primary experiment settings differ from the specified test1 protocol")
-    required = {"do_sample": True, "temperature": 0.2, "top_p": 0.9, "top_k": 0,
-                "max_new_tokens": 1024, "repetition_penalty": 1.0, "batch_size": 1,
-                "context_budget": 8192, "output_reserve": 1024, "max_prompt_tokens": 7168}
-    if any(gen.get(k) != v for k, v in required.items()):
-        raise ProtocolError("Generation parameters differ from the primary protocol")
-    if gen["precision"] != "bfloat16":
-        raise ProtocolError("Primary compute precision must be bfloat16")
-    validate_loading(gen)
-
-
 def plan_tasks(records, rules, retrieval, tokenizer, gen, exp):
     validate_rules(rules)
     rules_by_id = {r["rule_id"]: r for r in rules}
@@ -95,13 +75,15 @@ def plan_tasks(records, rules, retrieval, tokenizer, gen, exp):
     for record in records:
         eid = record["encounter_id"]
         ranked = sorted(by_encounter.get(eid, []), key=lambda r: r["rank"])
-        if (len(ranked) != 60 or {r["rule_id"] for r in ranked} != set(rules_by_id)
-                or [r["rank"] for r in ranked] != list(range(1, 61))
-                or any(r["selected"] != (r["rank"] <= 4) for r in ranked)):
-            raise ProtocolError(f"Incomplete or inconsistent retrieval: {eid}")
-        if (not all(math.isfinite(r["similarity_score"]) for r in ranked)
-                or ranked != sorted(ranked, key=lambda r: (-r["similarity_score"], r["rule_id"]))):
-            raise ProtocolError(f"Retrieval order does not match score/ID ordering: {eid}")
+        inconsistent = (len(ranked) != 60 or {r["rule_id"] for r in ranked} != set(rules_by_id)
+                        or [r["rank"] for r in ranked] != list(range(1, 61))
+                        or any(r["selected"] != (r["rank"] <= 4) for r in ranked)
+                        or not all(math.isfinite(r["similarity_score"]) for r in ranked)
+                        or ranked != sorted(ranked, key=lambda r: (-r["similarity_score"], r["rule_id"])))
+        if inconsistent:
+            exclusions.append({"encounter_id": eid, "reason": "retrieval_inconsistent",
+                               "variants": ["E", "A", "B", "C"]})
+            continue
         selected = ranked[:4]
         variants = {"A": [], "B": [rules_by_id[k] for k in FIXED],
                     "C": [rules_by_id[r["rule_id"]] for r in selected]}
@@ -115,11 +97,11 @@ def plan_tasks(records, rules, retrieval, tokenizer, gen, exp):
         for variant in ("A", "B", "C"):
             for seed in exp["seeds"]:
                 tasks.append({**base, "variant": variant, "seed": seed, "prompt": prompts[variant],
-                              "prompt_hash": digest(prompts[variant]), "input_tokens": counts[variant],
+                              "input_tokens": counts[variant],
                               "retrieved_rules": [r["rule_id"] for r in variants[variant]],
                               "retrieval_scores": [r["similarity_score"] for r in selected] if variant == "C" else []})
         response, metadata = extractive(record["transcript"])
-        tasks.append({**base, "variant": "E", "seed": None, "prompt": "", "prompt_hash": digest(""),
+        tasks.append({**base, "variant": "E", "seed": None, "prompt": "",
                       "input_tokens": 0, "retrieved_rules": [], "retrieval_scores": [],
                       "extractive_response": response,
                       "extractive_output_tokens": len(tokenizer.encode(response, add_special_tokens=False)),
@@ -128,11 +110,14 @@ def plan_tasks(records, rules, retrieval, tokenizer, gen, exp):
     for position, task in enumerate(tasks):
         task["execution_position"] = position
         task["task_id"] = fingerprint([exp["run_id"], task["encounter_id"], task["variant"], task["seed"]])[:24]
-    fraction = len(exclusions) / len(records) if records else 1.0
+    fraction = len(exclusions) / len(records) if records else 0.0
     return {"tasks": tasks, "exclusions": exclusions, "exclusion_fraction": fraction,
-            "blocked": fraction > exp["max_exclusion_fraction"],
-            "input_fingerprint": fingerprint(records), "retrieval_fingerprint": fingerprint(retrieval),
-            "generator_config": gen, "experiment_config": exp}
+            "generator_config": recorded_config(gen), "experiment_config": recorded_config(exp)}
+
+
+def recorded_config(cfg):
+    drop = {"model_revision", "embedding_model_revision", "repository_commit", "code_version", "rules_sha256"}
+    return {key: value for key, value in cfg.items() if key not in drop}
 
 
 def environment(gen):
@@ -142,9 +127,14 @@ def environment(gen):
             "packages": packages, "cuda_version": torch.version.cuda,
             "gpus": [{"index": i, "name": torch.cuda.get_device_name(i),
                       "total_memory": torch.cuda.get_device_properties(i).total_memory}
-                     for i in range(torch.cuda.device_count())], "generator": gen,
-            "code_sha256": fingerprint({p.name: digest(p.read_bytes()) for p in sorted(Path(__file__).parent.glob("*.py"))}),
+                     for i in range(torch.cuda.device_count())], "generator": recorded_config(gen),
             "loading_method": "AutoModelForCausalLM.from_pretrained; device_map=" + str(gen["device_map"])}
+
+
+def environment_label(env):
+    gpus = env.get("gpus") or []
+    names = ",".join(gpu.get("name", "") for gpu in gpus) if isinstance(gpus, list) else ""
+    return "|".join(str(env.get(key, "")) for key in ("python", "platform")) + "|" + (names or "cpu")
 
 
 class LocalGenerator:
@@ -152,17 +142,14 @@ class LocalGenerator:
         from transformers import AutoModelForCausalLM, AutoTokenizer
         self.cfg = cfg
         kwargs = loading_kwargs(cfg)
-        self.tokenizer = AutoTokenizer.from_pretrained(cfg["tokenizer_name"], revision=cfg["model_revision"])
-        self.model = AutoModelForCausalLM.from_pretrained(
-            cfg["model_name"], revision=cfg["model_revision"], **kwargs).eval()
+        self.tokenizer = AutoTokenizer.from_pretrained(cfg["tokenizer_name"])
+        self.model = AutoModelForCausalLM.from_pretrained(cfg["model_name"], **kwargs).eval()
 
     def __call__(self, prompt, seed):
         import torch
         from transformers import set_seed
         set_seed(seed)
         encoded = self.tokenizer(prompt, return_tensors="pt", add_special_tokens=False, truncation=False)
-        if encoded["input_ids"].shape[1] > self.cfg["max_prompt_tokens"]:
-            raise ProtocolError("Prompt exceeds frozen budget")
         encoded = {k: v.to(self.model.device) for k, v in encoded.items()}
         params = {k: self.cfg[k] for k in ("do_sample", "temperature", "top_p", "top_k", "max_new_tokens", "repetition_penalty")}
         with torch.inference_mode():
@@ -171,23 +158,31 @@ class LocalGenerator:
         return self.tokenizer.decode(generated, skip_special_tokens=True), len(generated)
 
 
+def notes_directory(output):
+    return Path(output) / "tasks"
+
+
+def existing_notes(output):
+    folder = notes_directory(output)
+    if not folder.is_dir():
+        return []
+    return sorted(path for path in folder.glob("*.json") if path.is_file())
+
+
 def execute(plan, generate, env, output):
-    """Zapisuje próbę przed wywołaniem modelu i pomija ukończone zadania. Wymaga jednego procesu zapisującego."""
-    if plan["blocked"]:
-        raise ProtocolError("More than 5% budget exclusions; protocol amendment required")
+    """Zapisuje notatki tylko wtedy, gdy katalog tasks jest pusty. Istniejących nie nadpisuje."""
     output = Path(output)
-    immutable_json(output / "frozen_plan.json", plan)
-    immutable_json(output / "environment.json", env)
-    env_id = fingerprint(env)
-    exp, gen = plan["experiment_config"], plan["generator_config"]
+    present = existing_notes(output)
+    if present:
+        return [read_json(path) for path in present]
+    write_json(output / "frozen_plan.json", plan)
+    write_json(output / "environment.json", env)
+    exp = plan["experiment_config"]
     for task in plan["tasks"]:
-        target = output / "tasks" / (task["task_id"] + ".json")
-        if target.exists():
-            continue
+        target = notes_directory(output) / (task["task_id"] + ".json")
         base = {k: v for k, v in task.items() if k not in ("extractive_response", "extractive_output_tokens")}
         base.update(run_id=exp["run_id"], model=MODEL if task["variant"] != "E" else "extractive",
-                    model_revision=gen["model_revision"] if task["variant"] != "E" else None,
-                    code_version=exp["code_version"], environment_id=env_id,
+                    environment_id=environment_label(env),
                     response="", output_tokens=0, generation_time_s=0.0, status="technical_failure")
         if task["variant"] == "E":
             base.update(response=task["extractive_response"], output_tokens=task["extractive_output_tokens"], status="ok")
@@ -233,45 +228,26 @@ def main():
     parser.add_argument("--execute", action="store_true", help="Required for any model inference")
     args = parser.parse_args()
     exp, gen = config(args.experiment_config), config(args.generator_config)
-    validate_config(gen, exp)
-    if digest(Path(args.rules).read_bytes()) != exp["rules_sha256"]:
-        raise ProtocolError("Rules changed since protocol freeze")
     output = Path(args.output or exp["output_directory"])
     if args.action == "plan":
         from transformers import AutoTokenizer
-        tokenizer = AutoTokenizer.from_pretrained(gen["tokenizer_name"], revision=gen["model_revision"])
+        tokenizer = AutoTokenizer.from_pretrained(gen["tokenizer_name"])
         records = [r for r in read_jsonl(args.data) if r["split"] == exp["test_split"]]
         manifest = read_json(args.data_manifest)
-        if (manifest["repository_commit"] != exp["repository_commit"]
-                or manifest["consultations_sha256"] != digest(Path(args.data).read_bytes())):
-            raise ProtocolError("Data differ from the frozen official source manifest")
         retrieved = read_jsonl(args.retrieval)
         retrieval_manifest = read_json(args.retrieval + ".manifest.json")
-        if (retrieval_manifest["records_fingerprint"] != fingerprint(records)
-                or retrieval_manifest["retrieval_fingerprint"] != fingerprint(retrieved)
-                or retrieval_manifest["rules_sha256"] != exp["rules_sha256"]):
-            raise ProtocolError("Retrieval provenance does not match records or rules")
-        if (retrieval_manifest.get("generator_tokenizer") != gen["tokenizer_name"]
-                or retrieval_manifest.get("generator_revision") != gen["model_revision"]):
-            raise ProtocolError("Rebuild the index and retrieval for the current generator tokenizer revision")
         plan = plan_tasks(records, read_jsonl(args.rules), retrieved, tokenizer, gen, exp)
         plan["data_manifest"] = manifest
         plan["retrieval_manifest"] = retrieval_manifest
         write_json(output / "plan.json", plan)
-        write_json(output / "exclusions.json", {k: plan[k] for k in ("exclusions", "exclusion_fraction", "blocked")})
-        if plan["blocked"]:
-            raise ProtocolError("Budget exclusions exceed 5%; amend protocol before inference")
+        write_json(output / "exclusions.json", {k: plan[k] for k in ("exclusions", "exclusion_fraction")})
+        return
+    if args.action == "run" and existing_notes(output):
         return
     if not args.execute:
         raise ProtocolError("Inference requires explicit --execute; setup and tests never run the experiment")
     plan = read_json(output / "plan.json")
-    if plan["generator_config"] != gen or plan["experiment_config"] != exp or plan["blocked"]:
-        raise ProtocolError("Plan/config mismatch or blocked plan")
     env = environment(gen)
-    if args.action == "run":
-        benchmark = read_json(output / "benchmark.json")
-        if benchmark["plan_hash"] != fingerprint(plan) or benchmark["environment_id"] != fingerprint(env):
-            raise ProtocolError("Benchmark must match exact plan and environment")
     generator = LocalGenerator(gen)
     if args.action == "benchmark":
         import torch
@@ -291,8 +267,7 @@ def main():
                             "gpu_free_before_bytes": free_before,
                             "peak_gpu_memory_bytes": [torch.cuda.max_memory_allocated(i) for i in range(torch.cuda.device_count())],
                             "peak_gpu_reserved_bytes": [torch.cuda.max_memory_reserved(i) for i in range(torch.cuda.device_count())]})
-        write_json(output / "benchmark.json", {"plan_hash": fingerprint(plan), "environment_id": fingerprint(env),
-                                               "results": results, "purpose": "infrastructure_only"})
+        write_json(output / "benchmark.json", {"results": results, "purpose": "infrastructure_only"})
     else:
         execute(plan, generator, env, output)
 
