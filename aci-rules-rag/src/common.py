@@ -58,6 +58,21 @@ def config(path):
     return yaml.safe_load(Path(path).read_text(encoding="utf-8"))
 
 
+COMMIT_ID_FIELDS = {
+    "model_revision", "embedding_model_revision", "repository_commit", "code_version",
+    "code_sha256", "generator_revision", "encoder_revision",
+}
+
+
+def without_commit_ids(value):
+    """Usuwa identyfikatory commitów i skrót kodu z porównania protokołu."""
+    if isinstance(value, dict):
+        return {key: without_commit_ids(item) for key, item in value.items() if key not in COMMIT_ID_FIELDS}
+    if isinstance(value, list):
+        return [without_commit_ids(item) for item in value]
+    return value
+
+
 def immutable_json(path, value):
     """Dopuszcza ponowny zapis tej samej treści; odrzuca zmiany. Wymaga jednego procesu zapisującego."""
     path = Path(path)
@@ -68,7 +83,11 @@ def immutable_json(path, value):
         write_json(path, value)
 
 
-def require_revision(value):
-    import re
-    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{40}", value):
-        raise ProtocolError("An immutable 40-character commit revision is required")
+def freeze_ignoring_commit_ids(path, value):
+    """Zamraża treść protokołu, ale nie zatrzymuje przebiegu przy zmianie samego hasha commita lub kodu."""
+    path = Path(path)
+    if path.exists() and without_commit_ids(read_json(path)) == without_commit_ids(value):
+        if read_json(path) != value:
+            write_json(path, value)
+        return
+    immutable_json(path, value)

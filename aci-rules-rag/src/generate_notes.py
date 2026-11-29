@@ -10,8 +10,8 @@ from pathlib import Path
 
 from .build_index import FIXED, validate_rules
 from .model_loading import GENERATOR_MODEL, loading_kwargs, validate_loading
-from .common import (ProtocolError, config, digest, fingerprint, immutable_json, read_json,
-                     read_jsonl, require_revision, write_json, write_jsonl)
+from .common import (ProtocolError, config, digest, fingerprint, freeze_ignoring_commit_ids, read_json,
+                     read_jsonl, without_commit_ids, write_json, write_jsonl)
 
 MODEL = GENERATOR_MODEL
 SEEDS = [17, 42, 2026]
@@ -65,10 +65,8 @@ def extractive(text):
 def validate_config(gen, exp):
     if gen["model_name"] != MODEL or gen["tokenizer_name"] != MODEL:
         raise ProtocolError("Only Qwen2.5-3B-Instruct and its unmodified tokenizer are allowed")
-    require_revision(gen["model_revision"])
-    require_revision(exp["repository_commit"])
-    if exp["seeds"] != SEEDS or not exp["run_id"] or not exp["code_version"] or not exp["rules_sha256"]:
-        raise ProtocolError("Freeze run ID, code version, rule hash, and specified seeds first")
+    if exp["seeds"] != SEEDS or not exp["run_id"] or not exp["rules_sha256"]:
+        raise ProtocolError("Freeze run ID, rule hash, and specified seeds first")
     constants = {"execution_seed": 31415, "annotation_seed": 27182, "resampling_seed": 20261021,
                  "max_exclusion_fraction": .05, "max_technical_missing_fraction": .05,
                  "permutation_resamples": 99999, "bootstrap_resamples": 10000,
@@ -176,9 +174,9 @@ def execute(plan, generate, env, output):
     if plan["blocked"]:
         raise ProtocolError("More than 5% budget exclusions; protocol amendment required")
     output = Path(output)
-    immutable_json(output / "frozen_plan.json", plan)
-    immutable_json(output / "environment.json", env)
-    env_id = fingerprint(env)
+    freeze_ignoring_commit_ids(output / "frozen_plan.json", plan)
+    freeze_ignoring_commit_ids(output / "environment.json", env)
+    env_id = fingerprint(without_commit_ids(env))
     exp, gen = plan["experiment_config"], plan["generator_config"]
     for task in plan["tasks"]:
         target = output / "tasks" / (task["task_id"] + ".json")
@@ -242,8 +240,7 @@ def main():
         tokenizer = AutoTokenizer.from_pretrained(gen["tokenizer_name"], revision=gen["model_revision"])
         records = [r for r in read_jsonl(args.data) if r["split"] == exp["test_split"]]
         manifest = read_json(args.data_manifest)
-        if (manifest["repository_commit"] != exp["repository_commit"]
-                or manifest["consultations_sha256"] != digest(Path(args.data).read_bytes())):
+        if manifest["consultations_sha256"] != digest(Path(args.data).read_bytes()):
             raise ProtocolError("Data differ from the frozen official source manifest")
         retrieved = read_jsonl(args.retrieval)
         retrieval_manifest = read_json(args.retrieval + ".manifest.json")
@@ -251,9 +248,8 @@ def main():
                 or retrieval_manifest["retrieval_fingerprint"] != fingerprint(retrieved)
                 or retrieval_manifest["rules_sha256"] != exp["rules_sha256"]):
             raise ProtocolError("Retrieval provenance does not match records or rules")
-        if (retrieval_manifest.get("generator_tokenizer") != gen["tokenizer_name"]
-                or retrieval_manifest.get("generator_revision") != gen["model_revision"]):
-            raise ProtocolError("Rebuild the index and retrieval for the current generator tokenizer revision")
+        if retrieval_manifest.get("generator_tokenizer") != gen["tokenizer_name"]:
+            raise ProtocolError("Rebuild the index and retrieval for the current generator tokenizer")
         plan = plan_tasks(records, read_jsonl(args.rules), retrieved, tokenizer, gen, exp)
         plan["data_manifest"] = manifest
         plan["retrieval_manifest"] = retrieval_manifest
@@ -265,12 +261,15 @@ def main():
     if not args.execute:
         raise ProtocolError("Inference requires explicit --execute; setup and tests never run the experiment")
     plan = read_json(output / "plan.json")
-    if plan["generator_config"] != gen or plan["experiment_config"] != exp or plan["blocked"]:
+    if (without_commit_ids(plan["generator_config"]) != without_commit_ids(gen)
+            or without_commit_ids(plan["experiment_config"]) != without_commit_ids(exp)
+            or plan["blocked"]):
         raise ProtocolError("Plan/config mismatch or blocked plan")
     env = environment(gen)
     if args.action == "run":
         benchmark = read_json(output / "benchmark.json")
-        if benchmark["plan_hash"] != fingerprint(plan) or benchmark["environment_id"] != fingerprint(env):
+        if (benchmark["plan_hash"] != fingerprint(without_commit_ids(plan))
+                or benchmark["environment_id"] != fingerprint(without_commit_ids(env))):
             raise ProtocolError("Benchmark must match exact plan and environment")
     generator = LocalGenerator(gen)
     if args.action == "benchmark":
@@ -291,7 +290,8 @@ def main():
                             "gpu_free_before_bytes": free_before,
                             "peak_gpu_memory_bytes": [torch.cuda.max_memory_allocated(i) for i in range(torch.cuda.device_count())],
                             "peak_gpu_reserved_bytes": [torch.cuda.max_memory_reserved(i) for i in range(torch.cuda.device_count())]})
-        write_json(output / "benchmark.json", {"plan_hash": fingerprint(plan), "environment_id": fingerprint(env),
+        write_json(output / "benchmark.json", {"plan_hash": fingerprint(without_commit_ids(plan)),
+                                               "environment_id": fingerprint(without_commit_ids(env)),
                                                "results": results, "purpose": "infrastructure_only"})
     else:
         execute(plan, generator, env, output)

@@ -78,6 +78,23 @@ def test_config_requires_instruction_model(configs):
         validate_config(gen, exp)
 
 
+def test_commit_hashes_do_not_block_config(configs):
+    gen, exp = configs
+    gen["model_revision"] = "not-a-commit"
+    exp["repository_commit"] = "also-not"
+    exp["code_version"] = None
+    validate_config(gen, exp)
+
+
+def test_commit_hash_change_does_not_block_resume(tmp_path, records, rules, retrieval, tokenizer, configs):
+    plan = plan_tasks(records, rules, retrieval, tokenizer, *configs)
+    execute(plan, lambda p, s: ("", 0), {"environment": 1, "code_sha256": "old"}, tmp_path)
+    changed = {**plan, "experiment_config": {**plan["experiment_config"], "code_version": "other",
+                                              "repository_commit": "other"}}
+    execute(changed, lambda p, s: ("", 0), {"environment": 1, "code_sha256": "new",
+                                             "generator_revision": "abc"}, tmp_path)
+
+
 def test_exactly_five_percent_exclusion_allowed(records, rules, tokenizer, configs):
     from copy import deepcopy
     records = [{**records[0], "encounter_id": f"case-{i}"} for i in range(20)]

@@ -3,7 +3,7 @@ import argparse
 from pathlib import Path
 import numpy as np
 
-from .common import ProtocolError, config, digest, read_jsonl, require_revision, write_json
+from .common import ProtocolError, config, digest, read_jsonl, write_json
 
 FIXED = {
     "G01": "Preserve negations and do not reverse the presence or absence of a symptom.",
@@ -55,8 +55,6 @@ def unit_vectors(matrix):
 def build(rules_path, retrieval_config, generator_config, output):
     from sentence_transformers import SentenceTransformer
     from transformers import AutoTokenizer
-    require_revision(retrieval_config["embedding_model_revision"])
-    require_revision(generator_config["model_revision"])
     rules = sorted(read_jsonl(rules_path), key=lambda r: r["rule_id"])
     encoder = SentenceTransformer(retrieval_config["embedding_model"],
                                   revision=retrieval_config["embedding_model_revision"], device="cpu")

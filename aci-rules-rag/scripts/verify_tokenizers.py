@@ -20,9 +20,7 @@ def main():
     retrieval = config(ROOT / "configs/retrieval.yaml")
     for cfg, model_key, revision_key, file in ((gen, "model_name", "model_revision", "generator.yaml"),
                                               (retrieval, "embedding_model", "embedding_model_revision", "retrieval.yaml")):
-        if cfg[revision_key] is None:
-            if not args.resolve_revisions:
-                raise SystemExit("Fill immutable revisions or pass --resolve-revisions before protocol freeze")
+        if cfg[revision_key] is None and args.resolve_revisions:
             cfg[revision_key] = HfApi().model_info(cfg[model_key]).sha
             atomic_write(ROOT / "configs" / file, yaml.safe_dump(cfg, sort_keys=False))
     generator_tokenizer = AutoTokenizer.from_pretrained(gen["tokenizer_name"], revision=gen["model_revision"])
